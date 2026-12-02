@@ -7,7 +7,12 @@
 [![Android](https://img.shields.io/badge/Android-APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Victor-root/VFiles/releases/latest)
 [![Android TV](https://img.shields.io/badge/Android%20TV-supported-3DDC84?style=for-the-badge&logo=androidtv&logoColor=white)](https://github.com/Victor-root/VFiles/releases/latest)
 
-## 📸 Screenshots
+## 📝 与上游的差异
+
+1. **返回上一级目录时高亮原文件夹**
+2. **图片查看器支持点击左右边缘快速翻页**
+
+
 
 <p align="center"><strong>📱 Mobile</strong></p>
 <p align="center">
