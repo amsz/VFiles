@@ -9,6 +9,9 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
@@ -18,10 +21,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -31,7 +40,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.theme.DarkSystemBarsEffect
@@ -141,3 +153,108 @@ suspend fun Context.queryDisplayName(uri: Uri): String? =
             .onFailure { it.printStackTrace() }
             .getOrNull()
     }
+
+private const val TAP_EDGE_FRACTION = 0.3f
+private const val UNZOOMED_FRACTION_THRESHOLD = 0.01f
+private const val TAP_PAGE_ANIMATION_MILLIS = 150
+
+/** Accumulates rapid page-turn taps so multiple taps during an animation advance by all taps. */
+class PagerTapNavigator(
+    private val pagerState: PagerState,
+    private val coroutineScope: CoroutineScope
+) {
+    private var targetPage = pagerState.currentPage
+    private var scrollJob: Job? = null
+
+    fun navigateBy(delta: Int) {
+        val maxPage = (pagerState.pageCount - 1).coerceAtLeast(0)
+        val basePage = if (scrollJob?.isActive == true) targetPage else pagerState.currentPage
+        val nextPage = (basePage + delta).coerceIn(0, maxPage)
+        if (nextPage == basePage && scrollJob?.isActive != true) {
+            return
+        }
+        targetPage = nextPage
+        scrollJob?.cancel()
+        scrollJob = coroutineScope.launch {
+            pagerState.animateScrollToPage(
+                page = nextPage,
+                animationSpec = tween(durationMillis = TAP_PAGE_ANIMATION_MILLIS)
+            )
+        }
+    }
+}
+
+@Composable
+fun rememberPagerTapNavigator(pagerState: PagerState): PagerTapNavigator {
+    val coroutineScope = rememberCoroutineScope()
+    return remember(pagerState, coroutineScope) { PagerTapNavigator(pagerState, coroutineScope) }
+}
+
+/**
+ * Intercepts single taps on the left/right 30% edges without waiting for double-tap timeout when
+ * the image isn't zoomed in, while leaving swipes, pinches, and center taps untouched.
+ */
+fun Modifier.imageTapEdgePaging(
+    isUnzoomed: () -> Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit
+): Modifier =
+    pointerInput(isUnzoomed, onPrevious, onNext) {
+        val touchSlop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (!isUnzoomed() || size.width <= 0) {
+                return@awaitEachGesture
+            }
+            val fraction = down.position.x / size.width
+            val isLeft = fraction < TAP_EDGE_FRACTION
+            val isRight = fraction > 1f - TAP_EDGE_FRACTION
+            if (!isLeft && !isRight) {
+                return@awaitEachGesture
+            }
+            var isTap = true
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.changes.size > 1) {
+                    isTap = false
+                    break
+                }
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) {
+                    if (isTap && change.changedToUpIgnoreConsumed()) {
+                        change.consume()
+                        if (isLeft) onPrevious() else onNext()
+                    }
+                    break
+                }
+                if ((change.position - down.position).getDistance() > touchSlop) {
+                    isTap = false
+                    break
+                }
+            }
+        }
+    }
+
+/**
+ * Fallback tap handler when the image is zoomed in or tapped in the center area.
+ */
+fun handleImageTap(
+    offset: Offset,
+    containerWidth: Int,
+    zoomFraction: Float?,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onToggleUi: () -> Unit
+) {
+    val isUnzoomed = zoomFraction == null || zoomFraction <= UNZOOMED_FRACTION_THRESHOLD
+    if (!isUnzoomed || containerWidth <= 0) {
+        onToggleUi()
+        return
+    }
+    val fraction = offset.x / containerWidth
+    when {
+        fraction < TAP_EDGE_FRACTION -> onPrevious()
+        fraction > 1f - TAP_EDGE_FRACTION -> onNext()
+        else -> onToggleUi()
+    }
+}

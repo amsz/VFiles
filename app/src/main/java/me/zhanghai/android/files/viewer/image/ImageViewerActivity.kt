@@ -24,6 +24,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,6 +40,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.zIndex
@@ -58,6 +60,9 @@ import me.zhanghai.android.files.ui.MediaViewerError
 import me.zhanghai.android.files.ui.MediaViewerSystemUiEffect
 import me.zhanghai.android.files.ui.MediaViewerTopAppBar
 import me.zhanghai.android.files.ui.MenuDivider
+import me.zhanghai.android.files.ui.handleImageTap
+import me.zhanghai.android.files.ui.imageTapEdgePaging
+import me.zhanghai.android.files.ui.rememberPagerTapNavigator
 import me.zhanghai.android.files.ui.MenuItem
 import me.zhanghai.android.files.ui.OverflowMenu
 import me.zhanghai.android.files.ui.depthPageTransition
@@ -105,6 +110,7 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
     var isSystemUiShown by rememberSaveable { mutableStateOf(true) }
     var pathToDelete by remember { mutableStateOf<Path?>(null) }
     val coroutineScope = rememberCoroutineScope()
+    val tapNavigator = rememberPagerTapNavigator(pagerState)
     val focusRequester = remember { FocusRequester() }
     MediaViewerSystemUiEffect(isSystemUiShown)
 
@@ -142,6 +148,8 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
                 modifier = Modifier
                     .zIndex(-page.toFloat())
                     .depthPageTransition(pagerState, page),
+                onPrevious = { tapNavigator.navigateBy(-1) },
+                onNext = { tapNavigator.navigateBy(1) },
                 onClick = { isSystemUiShown = !isSystemUiShown }
             )
         }
@@ -213,9 +221,16 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
 }
 
 @Composable
-private fun ImageViewerPage(path: Path, modifier: Modifier, onClick: () -> Unit) {
+private fun ImageViewerPage(
+    path: Path,
+    modifier: Modifier,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onClick: () -> Unit
+) {
     val context = LocalContext.current
     var hasError by remember(path) { mutableStateOf(false) }
+    var containerWidth by remember { mutableIntStateOf(0) }
     val zoomableImageState = rememberZoomableImageState()
     // Images are loaded through the file provider, which lets large ones be sub-sampled.
     val request = remember(context, path) {
@@ -229,16 +244,39 @@ private fun ImageViewerPage(path: Path, modifier: Modifier, onClick: () -> Unit)
             )
             .build()
     }
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { containerWidth = it.width },
+        contentAlignment = Alignment.Center
+    ) {
         if (hasError) {
             MediaViewerError()
         } else {
             ZoomableAsyncImage(
                 model = request,
                 contentDescription = path.fileName.toString(),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imageTapEdgePaging(
+                        isUnzoomed = {
+                            val fraction = zoomableImageState.zoomableState.zoomFraction
+                            fraction == null || fraction <= 0.01f
+                        },
+                        onPrevious = onPrevious,
+                        onNext = onNext
+                    ),
                 state = zoomableImageState,
-                onClick = { onClick() }
+                onClick = { offset ->
+                    handleImageTap(
+                        offset = offset,
+                        containerWidth = containerWidth,
+                        zoomFraction = zoomableImageState.zoomableState.zoomFraction,
+                        onPrevious = onPrevious,
+                        onNext = onNext,
+                        onToggleUi = onClick
+                    )
+                }
             )
             if (!zoomableImageState.isImageDisplayed) {
                 CircularProgressIndicator()

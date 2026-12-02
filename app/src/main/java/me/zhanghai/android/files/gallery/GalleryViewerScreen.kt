@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +67,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -90,6 +92,9 @@ import me.zhanghai.android.files.ui.ActionButton
 import me.zhanghai.android.files.ui.MediaViewerError
 import me.zhanghai.android.files.ui.MediaViewerSystemUiEffect
 import me.zhanghai.android.files.ui.MediaViewerTopAppBar
+import me.zhanghai.android.files.ui.handleImageTap
+import me.zhanghai.android.files.ui.imageTapEdgePaging
+import me.zhanghai.android.files.ui.rememberPagerTapNavigator
 import me.zhanghai.android.files.ui.MenuItem
 import me.zhanghai.android.files.ui.OverflowMenu
 import me.zhanghai.android.files.ui.depthPageTransition
@@ -156,6 +161,7 @@ private fun GalleryViewerScreen(media: List<GalleryMedia>, initialMediaId: Long)
     var isDetailsShown by rememberSaveable { mutableStateOf(false) }
     val deleteMedia = rememberGalleryMediaDeleter(onDeleted = {})
     val coroutineScope = rememberCoroutineScope()
+    val tapNavigator = rememberPagerTapNavigator(pagerState)
     // Only the settled video has a player, which plays it from the start.
     val settledMedia = media[pagerState.settledPage.coerceIn(media.indices)]
     val player = if (settledMedia.isVideo) rememberVideoPlayer(settledMedia.uri) else null
@@ -243,7 +249,13 @@ private fun GalleryViewerScreen(media: List<GalleryMedia>, initialMediaId: Long)
                     modifier = pageModifier
                 )
             } else {
-                GalleryPhotoPage(media = pageMedia, onClick = toggleUi, modifier = pageModifier)
+                GalleryPhotoPage(
+                    media = pageMedia,
+                    onPrevious = { tapNavigator.navigateBy(-1) },
+                    onNext = { tapNavigator.navigateBy(1) },
+                    onClick = toggleUi,
+                    modifier = pageModifier
+                )
             }
         }
         AnimatedVisibility(
@@ -416,9 +428,16 @@ private const val CAROUSEL_OTHER_ALPHA = 0.6f
 private const val CAROUSEL_PLACEHOLDER_ALPHA = 0.2f
 
 @Composable
-private fun GalleryPhotoPage(media: GalleryMedia, onClick: () -> Unit, modifier: Modifier) {
+private fun GalleryPhotoPage(
+    media: GalleryMedia,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier
+) {
     val context = LocalContext.current
     var hasError by remember(media) { mutableStateOf(false) }
+    var containerWidth by remember { mutableIntStateOf(0) }
     val zoomableImageState = rememberZoomableImageState()
     val request = remember(context, media) {
         ImageRequest.Builder(context)
@@ -431,7 +450,12 @@ private fun GalleryPhotoPage(media: GalleryMedia, onClick: () -> Unit, modifier:
             )
             .build()
     }
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { containerWidth = it.width },
+        contentAlignment = Alignment.Center
+    ) {
         if (hasError) {
             MediaViewerError()
             return@Box
@@ -448,9 +472,27 @@ private fun GalleryPhotoPage(media: GalleryMedia, onClick: () -> Unit, modifier:
         ZoomableAsyncImage(
             model = request,
             contentDescription = media.displayName,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .imageTapEdgePaging(
+                    isUnzoomed = {
+                        val fraction = zoomableImageState.zoomableState.zoomFraction
+                        fraction == null || fraction <= 0.01f
+                    },
+                    onPrevious = onPrevious,
+                    onNext = onNext
+                ),
             state = zoomableImageState,
-            onClick = { onClick() }
+            onClick = { offset ->
+                handleImageTap(
+                    offset = offset,
+                    containerWidth = containerWidth,
+                    zoomFraction = zoomableImageState.zoomableState.zoomFraction,
+                    onPrevious = onPrevious,
+                    onNext = onNext,
+                    onToggleUi = onClick
+                )
+            }
         )
     }
 }
