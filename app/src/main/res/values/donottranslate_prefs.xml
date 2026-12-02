@@ -55,6 +55,8 @@
     <bool name="pref_default_value_edge_to_edge">false</bool>
     <string name="pref_key_enable_trash">key_enable_trash</string>
     <bool name="pref_default_value_enable_trash">false</bool>
+    <string name="pref_key_compact_mode">key_compact_mode</string>
+    <bool name="pref_default_value_compact_mode">false</bool>
     <string name="pref_key_file_name_ellipsize">key_file_name_ellipsize</string>
     <string name="pref_default_value_file_name_ellipsize">1</string>
     <string name="pref_key_standard_directory_settings">key_standard_directories</string>

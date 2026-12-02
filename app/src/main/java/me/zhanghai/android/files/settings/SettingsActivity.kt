@@ -91,6 +91,11 @@ private fun SettingsScreen() {
                 stringResource(R.string.settings_edge_to_edge_summary),
                 icon = painterResource(R.drawable.fullscreen_icon_white_24dp)
             )
+            SettingSwitchPreference(
+                Settings.COMPACT_MODE, stringResource(R.string.settings_compact_mode_title),
+                stringResource(R.string.settings_compact_mode_summary),
+                icon = painterResource(R.drawable.view_list_icon_control_normal_24dp)
+            )
             FileNameEllipsizePreference()
             PreferenceCategory(stringResource(R.string.settings_behavior_title))
             PathPreference(

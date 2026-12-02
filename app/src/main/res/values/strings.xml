@@ -844,6 +844,8 @@
     <string name="settings_enable_trash_summary">Move deleted local files to trash without confirmation</string>
     <string name="settings_edge_to_edge_title">Edge-to-edge display</string>
     <string name="settings_edge_to_edge_summary">Content scrolls behind the status and navigation bars</string>
+    <string name="settings_compact_mode_title">Compact mode</string>
+    <string name="settings_compact_mode_summary">Use smaller row heights in file lists and the sidebar</string>
     <string name="settings_file_name_ellipsize_title">Display long file name</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Ellipsize the beginning</item>

@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import java8.nio.file.Path
 import me.zhanghai.android.files.app.Destination
 import me.zhanghai.android.files.app.LocalNavigator
+import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.theme.LocalAppColors
 import me.zhanghai.android.files.util.showToast
 import me.zhanghai.android.files.util.startActivitySafe
@@ -88,6 +89,7 @@ fun NavigationDrawerContent(
     val context = LocalContext.current
     val navigator = LocalNavigator.current
     val items by NavigationItemList.flow.collectAsState()
+    val isCompactMode by Settings.COMPACT_MODE.flow.collectAsState()
     val currentOnNavigateTo by rememberUpdatedState(onNavigateTo)
     val currentOnNavigateToRoot by rememberUpdatedState(onNavigateToRoot)
     val currentOnCloseDrawer by rememberUpdatedState(onCloseDrawer)
@@ -197,6 +199,7 @@ fun NavigationDrawerContent(
                 NavigationItemRow(
                     item = item,
                     isChecked = index == checkedIndex,
+                    isCompactMode = isCompactMode,
                     listener = listener,
                     subtitleKey = subtitleKey,
                     modifier = if (index == focusedIndex) {
@@ -215,6 +218,7 @@ fun NavigationDrawerContent(
 private fun NavigationItemRow(
     item: NavigationItem,
     isChecked: Boolean,
+    isCompactMode: Boolean,
     listener: NavigationItem.Listener,
     subtitleKey: Any?,
     modifier: Modifier = Modifier
@@ -234,7 +238,7 @@ private fun NavigationItemRow(
         modifier = modifier
             .padding(horizontal = 12.dp)
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = if (isCompactMode) 44.dp else 56.dp)
             .clip(CircleShape)
             .then(
                 if (item.isHeader) {
@@ -256,8 +260,8 @@ private fun NavigationItemRow(
                 // Nested rows, like the partitions of a drive, are indented.
                 start = if (item.isIndented) 32.dp else 16.dp,
                 end = 24.dp,
-                top = 8.dp,
-                bottom = 8.dp
+                top = if (isCompactMode) 4.dp else 8.dp,
+                bottom = if (isCompactMode) 4.dp else 8.dp
             ),
             verticalAlignment = Alignment.CenterVertically
         ) {

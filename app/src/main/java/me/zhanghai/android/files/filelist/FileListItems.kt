@@ -132,6 +132,7 @@ fun FileListItem(
     file: FileItem,
     isSelected: Boolean,
     isHighlighted: Boolean = false,
+    isCompactMode: Boolean = false,
     isEnabled: Boolean,
     isPicking: Boolean,
     nameEllipsize: TextUtils.TruncateAt,
@@ -146,7 +147,7 @@ fun FileListItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(72.dp)
+            .height(if (isCompactMode) 54.dp else 72.dp)
             .background(itemBackgroundColor(isSelected, isHighlighted))
             .focusRequester(controls.item)
             .focusProperties { right = controls.menu }
@@ -201,6 +202,7 @@ fun FileGridItem(
     file: FileItem,
     isSelected: Boolean,
     isHighlighted: Boolean = false,
+    isCompactMode: Boolean = false,
     isEnabled: Boolean,
     isPicking: Boolean,
     onClick: () -> Unit,
@@ -213,7 +215,7 @@ fun FileGridItem(
     val shape = GRID_ITEM_SHAPE
     Column(
         modifier = modifier
-            .padding(4.dp)
+            .padding(if (isCompactMode) 2.dp else 4.dp)
             .clip(shape)
             .background(itemBackgroundColor(isSelected, isHighlighted), shape)
             .focusRequester(controls.item)
@@ -235,7 +237,7 @@ fun FileGridItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = dimensionResource(R.dimen.screen_edge_margin_minus_8dp) - 4.dp)
-                .height(56.dp),
+                .height(if (isCompactMode) 44.dp else 56.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val iconMargin = dimensionResource(R.dimen.screen_edge_margin_minus_12dp)

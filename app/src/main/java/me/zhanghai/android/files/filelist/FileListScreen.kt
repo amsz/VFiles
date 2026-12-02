@@ -1264,6 +1264,7 @@ private fun FileGrid(
     val context = LocalContext.current
     val nameEllipsize by Settings.FILE_NAME_ELLIPSIZE.flow.collectAsState()
     val isAnimationEnabled by Settings.FILE_LIST_ANIMATION.flow.collectAsState()
+    val isCompactMode by Settings.COMPACT_MODE.flow.collectAsState()
     // Files appear with an animation when a new list is shown, not when it's only updated.
     val appearance = remember(currentPath, isSearching, viewType, sortOptions) {
         ListAppearance(isAnimationEnabled)
@@ -1342,6 +1343,7 @@ private fun FileGrid(
                                 file = file,
                                 isSelected = file in selectedFiles,
                                 isHighlighted = file.path == highlightedPath,
+                                isCompactMode = isCompactMode,
                                 isEnabled = isEnabled,
                                 isPicking = pickOptions != null,
                                 nameEllipsize = nameEllipsize,
@@ -1361,6 +1363,7 @@ private fun FileGrid(
                                 file = file,
                                 isSelected = file in selectedFiles,
                                 isHighlighted = file.path == highlightedPath,
+                                isCompactMode = isCompactMode,
                                 isEnabled = isEnabled,
                                 isPicking = pickOptions != null,
                                 onClick = { controller.onFileClick(file) },

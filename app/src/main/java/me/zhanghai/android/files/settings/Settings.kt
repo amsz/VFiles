@@ -154,6 +154,11 @@ object Settings {
             R.string.pref_key_enable_trash, R.bool.pref_default_value_enable_trash
         )
 
+    val COMPACT_MODE: Setting<Boolean> =
+        BooleanSetting(
+            R.string.pref_key_compact_mode, R.bool.pref_default_value_compact_mode
+        )
+
     val FILE_NAME_ELLIPSIZE: Setting<TextUtils.TruncateAt> =
         EnumSetting(
             R.string.pref_key_file_name_ellipsize, R.string.pref_default_value_file_name_ellipsize,

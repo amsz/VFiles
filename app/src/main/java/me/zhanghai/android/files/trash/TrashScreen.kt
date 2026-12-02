@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +48,7 @@ import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.Destination
 import me.zhanghai.android.files.file.asFileSize
 import me.zhanghai.android.files.file.formatShort
+import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.ui.ActionButton
 import me.zhanghai.android.files.ui.AppScaffold
 import me.zhanghai.android.files.ui.ConfirmationDialog
@@ -67,6 +69,7 @@ private fun TrashScreen() {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val version by TrashManager.versionFlow.collectAsStateWithLifecycle()
+    val isCompactMode by Settings.COMPACT_MODE.flow.collectAsState()
     var items by remember { mutableStateOf<List<TrashItem>?>(null) }
     var selectedIds by remember { mutableStateOf(emptySet<String>()) }
     var confirmDeleteItems by remember { mutableStateOf<List<TrashItem>?>(null) }
@@ -169,6 +172,7 @@ private fun TrashScreen() {
                             item = item,
                             isSelected = item.id in selectedIds,
                             isSelectionMode = selectedIds.isNotEmpty(),
+                            isCompactMode = isCompactMode,
                             onClick = {
                                 selectedIds = if (item.id in selectedIds) {
                                     selectedIds - item.id
@@ -243,6 +247,7 @@ private fun TrashListItem(
     item: TrashItem,
     isSelected: Boolean,
     isSelectionMode: Boolean,
+    isCompactMode: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onRestore: () -> Unit,
@@ -271,7 +276,7 @@ private fun TrashListItem(
             .fillMaxWidth()
             .background(backgroundColor)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = if (isCompactMode) 6.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(

@@ -671,6 +671,8 @@
     <string name="settings_enable_trash_summary">删除本地文件时免确认直接移入回收站</string>
     <string name="settings_edge_to_edge_title">边到边显示</string>
     <string name="settings_edge_to_edge_summary">内容在状态栏和导航栏后方滚动</string>
+    <string name="settings_compact_mode_title">紧凑模式</string>
+    <string name="settings_compact_mode_summary">减小文件列表和侧边栏的行高与间距</string>
     <string name="settings_file_name_ellipsize_title">显示长文件名</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>省略开头</item>
