@@ -135,9 +135,13 @@ class FileJobService : Service() {
             format: Int,
             filter: Int,
             password: String?,
+            deleteSources: Boolean,
             context: Context
         ) {
-            startJob(ArchiveFileJob(sources, archiveFile, format, filter, password), context)
+            startJob(
+                ArchiveFileJob(sources, archiveFile, format, filter, password, deleteSources),
+                context
+            )
         }
 
         fun copy(sources: List<Path>, targetDirectory: Path, context: Context) {

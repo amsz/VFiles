@@ -533,11 +533,38 @@ class FileListController(
         dialog = FileListDialog.CreateArchive(files)
     }
 
-    fun archive(files: FileItemSet, name: String, type: ArchiveType, password: String?) {
-        val archiveFile = currentPath.resolve(name)
-        FileJobService.archive(
-            makePathListForJob(files), archiveFile, type.format, type.filter, password, activity
-        )
+    fun archive(
+        files: FileItemSet,
+        name: String,
+        type: ArchiveType,
+        password: String?,
+        separateArchives: Boolean,
+        deleteSources: Boolean
+    ) {
+        if (separateArchives) {
+            val usedNames = mutableSetOf<String>()
+            for (file in files) {
+                val baseName = file.path.fileName.toString()
+                var archiveName = "$baseName.${type.extension}"
+                var index = 1
+                while (archiveName in usedNames || hasFileWithName(archiveName)) {
+                    archiveName = "$baseName ($index).${type.extension}"
+                    index++
+                }
+                usedNames.add(archiveName)
+                val archiveFile = currentPath.resolve(archiveName)
+                FileJobService.archive(
+                    listOf(file.path), archiveFile, type.format, type.filter, password,
+                    deleteSources, activity
+                )
+            }
+        } else {
+            val archiveFile = currentPath.resolve(name)
+            FileJobService.archive(
+                makePathListForJob(files), archiveFile, type.format, type.filter, password,
+                deleteSources, activity
+            )
+        }
         viewModel.selectFiles(files, false)
     }
 

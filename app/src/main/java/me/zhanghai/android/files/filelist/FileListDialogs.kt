@@ -7,6 +7,8 @@ package me.zhanghai.android.files.filelist
 
 import android.os.Parcelable
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -21,7 +24,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -251,29 +256,21 @@ private fun deleteFilesMessage(files: FileItemSet): String {
 private fun CreateArchiveDialog(
     files: FileItemSet,
     hasFileWithName: (String) -> Boolean,
-    onConfirm: (FileItemSet, String, ArchiveType, String?) -> Unit,
+    onConfirm: (FileItemSet, String, ArchiveType, String?, Boolean, Boolean) -> Unit,
     onDismissRequest: () -> Unit
 ) {
     val type by Settings.CREATE_ARCHIVE_TYPE.flow.collectAsState()
     val passwordField = rememberFormFieldState()
+    var separateArchives by remember(files) { mutableStateOf(false) }
+    var deleteSources by remember(files) { mutableStateOf(false) }
     val initialName = remember(files) {
         files.singleOrNull()?.path?.fileName?.toString()
             ?: files.mapTo(mutableSetOf()) { it.path.parent }.singleOrNull()
                 ?.takeIf { it.nameCount > 0 }?.fileName?.toString()
             ?: ""
     }
-    FileNameDialog(
-        title = stringResource(R.string.file_create_archive_title),
-        hasFileWithName = hasFileWithName,
-        onConfirm = { name ->
-            val password =
-                if (type.isPasswordSupported) passwordField.text.takeIfNotEmpty() else null
-            onConfirm(files, name, type, password)
-        },
-        onDismissRequest = onDismissRequest,
-        initialText = initialName,
-        nameSuffix = ".${type.extension}",
-        extraContent = {
+    val optionsContent: @Composable () -> Unit = {
+        Column {
             Row(
                 modifier = Modifier
                     .padding(top = 8.dp)
@@ -309,8 +306,79 @@ private fun CreateArchiveDialog(
                         .padding(top = 4.dp)
                 )
             }
+            if (files.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 40.dp)
+                        .clickable { separateArchives = !separateArchives }
+                        .padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(checked = separateArchives, onCheckedChange = null)
+                    Text(
+                        text = stringResource(R.string.file_create_archive_separate),
+                        modifier = Modifier.padding(start = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 40.dp)
+                    .clickable { deleteSources = !deleteSources }
+                    .padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(checked = deleteSources, onCheckedChange = null)
+                Text(
+                    text = stringResource(R.string.file_create_archive_delete_sources),
+                    modifier = Modifier.padding(start = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
         }
-    )
+    }
+    if (separateArchives) {
+        AlertDialog(
+            onDismissRequest = onDismissRequest,
+            title = { Text(text = stringResource(R.string.file_create_archive_title)) },
+            text = optionsContent,
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val password =
+                            if (type.isPasswordSupported) passwordField.text.takeIfNotEmpty()
+                            else null
+                        onDismissRequest()
+                        onConfirm(files, "", type, password, true, deleteSources)
+                    }
+                ) {
+                    Text(text = stringResource(android.R.string.ok))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissRequest) {
+                    Text(text = stringResource(android.R.string.cancel))
+                }
+            }
+        )
+    } else {
+        FileNameDialog(
+            title = stringResource(R.string.file_create_archive_title),
+            hasFileWithName = hasFileWithName,
+            onConfirm = { name ->
+                val password =
+                    if (type.isPasswordSupported) passwordField.text.takeIfNotEmpty() else null
+                onConfirm(files, name, type, password, false, deleteSources)
+            },
+            onDismissRequest = onDismissRequest,
+            initialText = initialName,
+            nameSuffix = ".${type.extension}",
+            extraContent = optionsContent
+        )
+    }
 }
 
 @Composable

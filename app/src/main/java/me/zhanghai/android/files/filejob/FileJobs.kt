@@ -27,7 +27,9 @@ import java8.nio.file.StandardCopyOption
 import java8.nio.file.StandardOpenOption
 import java8.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runBlocking
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.trash.TrashManager
 import me.zhanghai.android.files.app.BackgroundActivityStarter
 import me.zhanghai.android.files.app.mainExecutor
 import me.zhanghai.android.files.compat.mainExecutorCompat
@@ -627,7 +629,8 @@ class ArchiveFileJob(
     private val archiveFile: Path,
     private val format: Int,
     private val filter: Int,
-    private val password: String?
+    private val password: String?,
+    private val deleteSources: Boolean = false
 ) : FileJob() {
     @Throws(IOException::class)
     override fun run() {
@@ -656,6 +659,38 @@ class ArchiveFileJob(
                     e.printStackTrace()
                 } catch (e: UnsupportedOperationException) {
                     e.printStackTrace()
+                }
+            }
+        }
+        if (successful && deleteSources) {
+            if (TrashManager.canTrashAll(sources)) {
+                runBlocking { TrashManager.moveToTrash(sources) }
+            } else {
+                for (source in sources) {
+                    Files.walkFileTree(source, object : SimpleFileVisitor<Path>() {
+                        @Throws(IOException::class)
+                        override fun visitFile(
+                            file: Path,
+                            attributes: BasicFileAttributes
+                        ): FileVisitResult {
+                            file.delete()
+                            throwIfInterrupted()
+                            return FileVisitResult.CONTINUE
+                        }
+
+                        @Throws(IOException::class)
+                        override fun postVisitDirectory(
+                            directory: Path,
+                            exception: IOException?
+                        ): FileVisitResult {
+                            if (exception != null) {
+                                throw exception
+                            }
+                            directory.delete()
+                            throwIfInterrupted()
+                            return FileVisitResult.CONTINUE
+                        }
+                    })
                 }
             }
         }

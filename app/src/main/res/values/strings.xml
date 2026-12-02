@@ -975,4 +975,6 @@
     <string name="trash_confirm_empty_message">Empty the trash? All items will be permanently deleted.</string>
     <string name="trash_original_path_format">From %1$s</string>
     <string name="trash_deleted_at_format">Deleted %1$s</string>
+    <string name="file_create_archive_separate">Create separate archive for each item</string>
+    <string name="file_create_archive_delete_sources">Delete source files after archiving</string>
 </resources>
