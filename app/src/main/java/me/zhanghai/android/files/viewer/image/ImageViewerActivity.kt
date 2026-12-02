@@ -15,14 +15,31 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,7 +59,9 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil3.request.ImageRequest
 import java8.nio.file.Path
@@ -55,6 +74,8 @@ import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.AppActivity
 import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.provider.common.delete
+import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.theme.LocalAppColors
 import me.zhanghai.android.files.trash.TrashManager
 import me.zhanghai.android.files.ui.ConfirmationDialog
 import me.zhanghai.android.files.ui.MediaViewerError
@@ -154,12 +175,33 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
                 onClick = { isSystemUiShown = !isSystemUiShown }
             )
         }
+        val currentPath = paths[pagerState.currentPage.coerceIn(paths.indices)]
+        val deleteCurrentImage: () -> Unit = {
+            if (TrashManager.canTrash(currentPath)) {
+                coroutineScope.launch {
+                    try {
+                        TrashManager.moveToTrash(listOf(currentPath))
+                        context.showToast(R.string.trash_moved_toast)
+                        val remainingPaths = paths - currentPath
+                        if (remainingPaths.isEmpty()) {
+                            activity?.finish()
+                        } else {
+                            pathList = PathList(remainingPaths)
+                        }
+                    } catch (e: IOException) {
+                        e.printStackTrace()
+                        context.showToast(e.toString())
+                    }
+                }
+            } else {
+                pathToDelete = currentPath
+            }
+        }
         AnimatedVisibility(
             visible = isSystemUiShown,
             enter = fadeIn() + slideInVertically { -it },
             exit = fadeOut() + slideOutVertically { -it }
         ) {
-            val currentPath = paths[pagerState.currentPage.coerceIn(paths.indices)]
             MediaViewerTopAppBar(
                 title = currentPath.fileName.toString(),
                 subtitle = if (paths.size > 1) {
@@ -188,29 +230,56 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
                             stringResource(R.string.delete)
                         ) {
                             dismiss()
-                            if (TrashManager.canTrash(currentPath)) {
-                                coroutineScope.launch {
-                                    try {
-                                        TrashManager.moveToTrash(listOf(currentPath))
-                                        context.showToast(R.string.trash_moved_toast)
-                                        val remainingPaths = paths - currentPath
-                                        if (remainingPaths.isEmpty()) {
-                                            activity?.finish()
-                                        } else {
-                                            pathList = PathList(remainingPaths)
-                                        }
-                                    } catch (e: IOException) {
-                                        e.printStackTrace()
-                                        context.showToast(e.toString())
-                                    }
-                                }
-                            } else {
-                                pathToDelete = currentPath
-                            }
+                            deleteCurrentImage()
                         }
                     }
                 }
             )
+        }
+        AnimatedVisibility(
+            visible = isSystemUiShown,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn() + slideInVertically { it },
+            exit = fadeOut() + slideOutVertically { it }
+        ) {
+            val appColors = LocalAppColors.current
+            val isCompactMode by Settings.COMPACT_MODE.flow.collectAsState()
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = appColors.appBarContainer.copy(alpha = 0.85f),
+                contentColor = appColors.onAppBar
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(
+                            horizontal = 16.dp,
+                            vertical = if (isCompactMode) 0.dp else 4.dp
+                        ),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = deleteCurrentImage,
+                        modifier = if (isCompactMode) Modifier.heightIn(min = 32.dp) else Modifier,
+                        contentPadding = if (isCompactMode) {
+                            PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                        } else {
+                            ButtonDefaults.TextButtonContentPadding
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = appColors.onAppBar)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.delete_icon_control_normal_24dp),
+                            contentDescription = null,
+                            modifier = Modifier.size(if (isCompactMode) 18.dp else 20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(if (isCompactMode) 6.dp else 8.dp))
+                        Text(text = stringResource(R.string.delete))
+                    }
+                }
+            }
         }
     }
     LaunchedEffect(focusRequester) { focusRequester.requestFocus() }
