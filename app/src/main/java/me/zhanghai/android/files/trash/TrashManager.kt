@@ -1,0 +1,267 @@
+/*
+ * Copyright (c) 2026 Hai Zhang <dreaming.in.code.zh@gmail.com>
+ * All Rights Reserved.
+ */
+
+package me.zhanghai.android.files.trash
+
+import android.os.Environment
+import java8.nio.file.Path
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import me.zhanghai.android.files.compat.pathCompat
+import me.zhanghai.android.files.provider.archive.isArchivePath
+import me.zhanghai.android.files.provider.linux.isLinuxPath
+import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.storage.StorageVolumeList
+import me.zhanghai.android.files.util.isMounted
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+
+data class TrashItem(
+    val id: String,
+    val trashRootPath: String,
+    val originalPath: String,
+    val trashedPath: String,
+    val name: String,
+    val isDirectory: Boolean,
+    val size: Long,
+    val deletedAt: Long
+)
+
+object TrashManager {
+    private const val TRASH_DIR_NAME = ".VFilesTrash"
+    private const val ITEMS_DIR_NAME = "items"
+    private const val META_DIR_NAME = "meta"
+    private const val NOMEDIA_FILE_NAME = ".nomedia"
+
+    private val _versionFlow = MutableStateFlow(0)
+    val versionFlow: StateFlow<Int>
+        get() = _versionFlow
+
+    private fun notifyChanged() {
+        _versionFlow.value++
+    }
+
+    fun isEnabled(): Boolean = Settings.ENABLE_TRASH.value
+
+    fun canTrash(path: Path): Boolean {
+        if (!isEnabled() || !path.isLinuxPath || path.isArchivePath) {
+            return false
+        }
+        val file = path.toFile()
+        return file.parentFile != null && !isInsideTrash(file)
+    }
+
+    fun canTrashAll(paths: Collection<Path>): Boolean =
+        paths.isNotEmpty() && paths.all { canTrash(it) }
+
+    private fun isInsideTrash(file: File): Boolean {
+        val segments = file.absolutePath.split(File.separatorChar)
+        return segments.any { it == TRASH_DIR_NAME }
+    }
+
+    private fun getStorageRoots(): List<File> {
+        val roots = linkedMapOf<String, File>()
+        StorageVolumeList.value
+            .filter { it.isMounted }
+            .mapNotNull { it.pathCompat }
+            .map(::File)
+            .forEach { roots[it.absolutePath] = it }
+        val primary = Environment.getExternalStorageDirectory()
+        roots.putIfAbsent(primary.absolutePath, primary)
+        return roots.values.toList()
+    }
+
+    private fun resolveTrashRoot(source: File): File {
+        val sourcePath = source.absolutePath
+        val matchedRoot = getStorageRoots()
+            .filter {
+                sourcePath == it.absolutePath ||
+                    sourcePath.startsWith(it.absolutePath + File.separatorChar)
+            }
+            .maxByOrNull { it.absolutePath.length }
+            ?: Environment.getExternalStorageDirectory()
+        return File(matchedRoot, TRASH_DIR_NAME)
+    }
+
+    private fun ensureTrashStructure(trashRoot: File) {
+        val itemsDir = File(trashRoot, ITEMS_DIR_NAME)
+        val metaDir = File(trashRoot, META_DIR_NAME)
+        if (!itemsDir.exists() && !itemsDir.mkdirs()) {
+            throw IOException("Failed to create trash items directory: $itemsDir")
+        }
+        if (!metaDir.exists() && !metaDir.mkdirs()) {
+            throw IOException("Failed to create trash metadata directory: $metaDir")
+        }
+        val nomedia = File(trashRoot, NOMEDIA_FILE_NAME)
+        if (!nomedia.exists()) {
+            runCatching { nomedia.createNewFile() }
+        }
+    }
+
+    suspend fun moveToTrash(paths: List<Path>): Int =
+        withContext(Dispatchers.IO) {
+            var count = 0
+            for (path in paths) {
+                val source = path.toFile()
+                if (!source.exists()) {
+                    continue
+                }
+                val trashRoot = resolveTrashRoot(source)
+                ensureTrashStructure(trashRoot)
+                val id = UUID.randomUUID().toString()
+                val wrapperDir = File(File(trashRoot, ITEMS_DIR_NAME), id)
+                if (!wrapperDir.mkdirs()) {
+                    throw IOException("Failed to create trash item wrapper: $wrapperDir")
+                }
+                val dest = File(wrapperDir, source.name)
+                val isDirectory = source.isDirectory
+                val size = if (isDirectory) 0L else source.length()
+                moveFileOrDirectory(source, dest)
+                val metaFile = File(File(trashRoot, META_DIR_NAME), "$id.json")
+                val json = JSONObject().apply {
+                    put("id", id)
+                    put("trashRootPath", trashRoot.absolutePath)
+                    put("originalPath", source.absolutePath)
+                    put("trashedPath", dest.absolutePath)
+                    put("name", source.name)
+                    put("isDirectory", isDirectory)
+                    put("size", size)
+                    put("deletedAt", System.currentTimeMillis())
+                }
+                metaFile.writeText(json.toString())
+                count++
+            }
+            if (count > 0) {
+                notifyChanged()
+            }
+            count
+        }
+
+    suspend fun listItems(): List<TrashItem> =
+        withContext(Dispatchers.IO) {
+            val items = mutableListOf<TrashItem>()
+            for (root in getStorageRoots()) {
+                val metaDir = File(File(root, TRASH_DIR_NAME), META_DIR_NAME)
+                val metaFiles = metaDir.listFiles { file -> file.extension == "json" } ?: continue
+                for (metaFile in metaFiles) {
+                    val item = runCatching {
+                        val json = JSONObject(metaFile.readText())
+                        TrashItem(
+                            id = json.getString("id"),
+                            trashRootPath = json.getString("trashRootPath"),
+                            originalPath = json.getString("originalPath"),
+                            trashedPath = json.getString("trashedPath"),
+                            name = json.getString("name"),
+                            isDirectory = json.optBoolean("isDirectory", false),
+                            size = json.optLong("size", 0L),
+                            deletedAt = json.optLong("deletedAt", 0L)
+                        )
+                    }.getOrNull() ?: continue
+                    if (File(item.trashedPath).exists()) {
+                        items.add(item)
+                    } else {
+                        metaFile.delete()
+                        File(item.trashedPath).parentFile?.deleteRecursively()
+                    }
+                }
+            }
+            items.sortedByDescending { it.deletedAt }
+        }
+
+    suspend fun restore(items: List<TrashItem>): Int =
+        withContext(Dispatchers.IO) {
+            var count = 0
+            for (item in items) {
+                val trashed = File(item.trashedPath)
+                if (trashed.exists()) {
+                    val original = File(item.originalPath)
+                    val parent = original.parentFile
+                    if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                        throw IOException("Failed to create restore parent directory: $parent")
+                    }
+                    val target = createUniqueTarget(original)
+                    moveFileOrDirectory(trashed, target)
+                    count++
+                }
+                cleanupMetadata(item)
+            }
+            if (count > 0 || items.isNotEmpty()) {
+                notifyChanged()
+            }
+            count
+        }
+
+    suspend fun deletePermanently(items: List<TrashItem>) =
+        withContext(Dispatchers.IO) {
+            for (item in items) {
+                val trashed = File(item.trashedPath)
+                if (trashed.exists()) {
+                    trashed.deleteRecursively()
+                }
+                cleanupMetadata(item)
+            }
+            if (items.isNotEmpty()) {
+                notifyChanged()
+            }
+        }
+
+    suspend fun emptyTrash() {
+        deletePermanently(listItems())
+    }
+
+    private fun cleanupMetadata(item: TrashItem) {
+        val trashRoot = File(item.trashRootPath)
+        File(File(trashRoot, META_DIR_NAME), "${item.id}.json").delete()
+        val wrapperDir = File(File(trashRoot, ITEMS_DIR_NAME), item.id)
+        if (wrapperDir.exists()) {
+            wrapperDir.deleteRecursively()
+        }
+    }
+
+    private fun moveFileOrDirectory(source: File, target: File) {
+        if (source.renameTo(target)) {
+            return
+        }
+        if (source.isDirectory) {
+            if (!source.copyRecursively(target, overwrite = true)) {
+                throw IOException("Failed to copy directory to $target")
+            }
+            if (!source.deleteRecursively()) {
+                throw IOException("Failed to remove original directory $source")
+            }
+        } else {
+            source.copyTo(target, overwrite = true)
+            if (!source.delete()) {
+                throw IOException("Failed to remove original file $source")
+            }
+        }
+    }
+
+    private fun createUniqueTarget(desired: File): File {
+        if (!desired.exists()) {
+            return desired
+        }
+        val parent = desired.parentFile
+        val baseName = desired.nameWithoutExtension
+        val extension = desired.extension
+        var index = 1
+        while (true) {
+            val candidateName = if (extension.isNotEmpty() && !desired.isDirectory) {
+                "$baseName ($index).$extension"
+            } else {
+                "${desired.name} ($index)"
+            }
+            val candidate = if (parent != null) File(parent, candidateName) else File(candidateName)
+            if (!candidate.exists()) {
+                return candidate
+            }
+            index++
+        }
+    }
+}

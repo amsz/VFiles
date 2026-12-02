@@ -149,6 +149,11 @@ object Settings {
             R.string.pref_key_edge_to_edge, R.bool.pref_default_value_edge_to_edge
         )
 
+    val ENABLE_TRASH: Setting<Boolean> =
+        BooleanSetting(
+            R.string.pref_key_enable_trash, R.bool.pref_default_value_enable_trash
+        )
+
     val FILE_NAME_ELLIPSIZE: Setting<TextUtils.TruncateAt> =
         EnumSetting(
             R.string.pref_key_file_name_ellipsize, R.string.pref_default_value_file_name_ellipsize,

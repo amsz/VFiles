@@ -103,6 +103,12 @@ private fun SettingsScreen() {
                 stringResource(R.string.settings_double_back_to_exit_title),
                 icon = painterResource(R.drawable.arrow_back_icon_white_24dp)
             )
+            SettingSwitchPreference(
+                Settings.ENABLE_TRASH,
+                stringResource(R.string.settings_enable_trash_title),
+                stringResource(R.string.settings_enable_trash_summary),
+                icon = painterResource(R.drawable.delete_icon_control_normal_24dp)
+            )
             StoragesPreference()
             StandardDirectoriesPreference()
             BookmarkDirectoriesPreference()

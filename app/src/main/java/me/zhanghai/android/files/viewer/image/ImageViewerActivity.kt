@@ -55,6 +55,7 @@ import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.AppActivity
 import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.provider.common.delete
+import me.zhanghai.android.files.trash.TrashManager
 import me.zhanghai.android.files.ui.ConfirmationDialog
 import me.zhanghai.android.files.ui.MediaViewerError
 import me.zhanghai.android.files.ui.MediaViewerSystemUiEffect
@@ -187,7 +188,25 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
                             stringResource(R.string.delete)
                         ) {
                             dismiss()
-                            pathToDelete = currentPath
+                            if (TrashManager.canTrash(currentPath)) {
+                                coroutineScope.launch {
+                                    try {
+                                        TrashManager.moveToTrash(listOf(currentPath))
+                                        context.showToast(R.string.trash_moved_toast)
+                                        val remainingPaths = paths - currentPath
+                                        if (remainingPaths.isEmpty()) {
+                                            activity?.finish()
+                                        } else {
+                                            pathList = PathList(remainingPaths)
+                                        }
+                                    } catch (e: IOException) {
+                                        e.printStackTrace()
+                                        context.showToast(e.toString())
+                                    }
+                                }
+                            } else {
+                                pathToDelete = currentPath
+                            }
                         }
                     }
                 }

@@ -75,6 +75,7 @@ import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.settings.FileOpenAppCategory
 import me.zhanghai.android.files.settings.FileOpenDefaultApps
 import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.trash.TrashManager
 import me.zhanghai.android.files.terminal.Terminal
 import me.zhanghai.android.files.util.Success
 import me.zhanghai.android.files.util.asFileName
@@ -476,6 +477,28 @@ class FileListController(
     }
 
     fun confirmDeleteFiles(files: FileItemSet) {
+        val paths = makePathListForJob(files)
+        if (TrashManager.canTrashAll(paths)) {
+            viewModel.selectFiles(files, false)
+            activity.lifecycleScope.launch {
+                try {
+                    val count = TrashManager.moveToTrash(paths)
+                    if (count > 0) {
+                        val message = if (count == 1) {
+                            activity.getString(R.string.trash_moved_toast)
+                        } else {
+                            activity.getString(R.string.trash_moved_count_toast, count)
+                        }
+                        activity.showToast(message)
+                    }
+                    viewModel.reload()
+                } catch (e: IOException) {
+                    e.printStackTrace()
+                    activity.showToast(e.toString())
+                }
+            }
+            return
+        }
         dialog = FileListDialog.ConfirmDeleteFiles(files)
     }
 

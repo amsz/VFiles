@@ -840,6 +840,8 @@
     <string name="settings_black_night_mode">Black night mode</string>
     <string name="settings_file_list_animation_title">File list animation</string>
     <string name="settings_double_back_to_exit_title">Press back twice to exit</string>
+    <string name="settings_enable_trash_title">Enable trash</string>
+    <string name="settings_enable_trash_summary">Move deleted local files to trash without confirmation</string>
     <string name="settings_edge_to_edge_title">Edge-to-edge display</string>
     <string name="settings_edge_to_edge_summary">Content scrolls behind the status and navigation bars</string>
     <string name="settings_file_name_ellipsize_title">Display long file name</string>
@@ -956,4 +958,19 @@
     <string name="onboarding_install_apps_title">Install apps</string>
     <string name="onboarding_install_apps_description">Allow %1$s to install APK files directly. This lets you install apps from files you download or receive, without needing a third-party installer.</string>
     <string name="reorder_drag_handle">Move</string>
+    <string name="navigation_trash">Trash</string>
+    <string name="trash_title">Trash</string>
+    <string name="trash_empty">Trash is empty</string>
+    <string name="trash_moved_toast">Moved to trash</string>
+    <string name="trash_moved_count_toast">%1$d items moved to trash</string>
+    <string name="trash_restore">Restore</string>
+    <string name="trash_restored_toast">Restored</string>
+    <string name="trash_restored_count_toast">%1$d items restored</string>
+    <string name="trash_delete_permanently">Delete permanently</string>
+    <string name="trash_empty_action">Empty trash</string>
+    <string name="trash_confirm_delete_message">Delete %1$s permanently?</string>
+    <string name="trash_confirm_delete_multiple_message">Delete %1$d items permanently?</string>
+    <string name="trash_confirm_empty_message">Empty the trash? All items will be permanently deleted.</string>
+    <string name="trash_original_path_format">From %1$s</string>
+    <string name="trash_deleted_at_format">Deleted %1$s</string>
 </resources>

@@ -16,7 +16,7 @@ object NavigationItemList {
         Settings.STORAGES.flow, StorageVolumeList.flow, StandardDirectories.flow,
         Settings.BOOKMARK_DIRECTORIES.flow,
         // Refresh so a removable volume's custom name / icon updates as soon as it's edited.
-        Settings.STORAGE_VOLUME_CUSTOMIZATIONS.flow
+        Settings.STORAGE_VOLUME_CUSTOMIZATIONS.flow, Settings.ENABLE_TRASH.flow
     ) { navigationItems }
 
     val value: List<NavigationItem?>

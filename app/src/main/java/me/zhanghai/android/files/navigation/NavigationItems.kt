@@ -32,6 +32,7 @@ import me.zhanghai.android.files.music.MusicDestination
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.settings.SettingsDestination
 import me.zhanghai.android.files.settings.StandardDirectoryListDestination
+import me.zhanghai.android.files.trash.TrashDestination
 import me.zhanghai.android.files.storage.AddStorageDestination
 import me.zhanghai.android.files.storage.FileSystemRoot
 import me.zhanghai.android.files.storage.Storage
@@ -639,20 +640,34 @@ private class BookmarkDirectoryItem(
 }
 
 private val menuItems: List<NavigationItem>
-    @Size(3)
-    get() = listOf(
-        DestinationMenuItem(
-            R.drawable.ftp_server_icon_white_24dp, R.string.navigation_ftp_server,
-            FtpServerDestination
-        ),
-        DestinationMenuItem(
-            R.drawable.settings_icon_white_24dp, R.string.navigation_settings,
-            SettingsDestination
-        ),
-        DestinationMenuItem(
-            R.drawable.about_icon_white_24dp, R.string.navigation_about, AboutDestination
+    @Size(min = 3)
+    get() = buildList {
+        if (Settings.ENABLE_TRASH.value) {
+            add(
+                DestinationMenuItem(
+                    R.drawable.delete_icon_control_normal_24dp, R.string.navigation_trash,
+                    TrashDestination
+                )
+            )
+        }
+        add(
+            DestinationMenuItem(
+                R.drawable.ftp_server_icon_white_24dp, R.string.navigation_ftp_server,
+                FtpServerDestination
+            )
         )
-    )
+        add(
+            DestinationMenuItem(
+                R.drawable.settings_icon_white_24dp, R.string.navigation_settings,
+                SettingsDestination
+            )
+        )
+        add(
+            DestinationMenuItem(
+                R.drawable.about_icon_white_24dp, R.string.navigation_about, AboutDestination
+            )
+        )
+    }
 
 private abstract class MenuItem(
     @param:DrawableRes override val iconRes: Int,

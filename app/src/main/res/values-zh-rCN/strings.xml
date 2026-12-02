@@ -667,6 +667,8 @@
     <string name="settings_black_night_mode">黑色夜间模式</string>
     <string name="settings_file_list_animation_title">文件列表动画</string>
     <string name="settings_double_back_to_exit_title">按两次返回键退出</string>
+    <string name="settings_enable_trash_title">启用回收站</string>
+    <string name="settings_enable_trash_summary">删除本地文件时免确认直接移入回收站</string>
     <string name="settings_edge_to_edge_title">边到边显示</string>
     <string name="settings_edge_to_edge_summary">内容在状态栏和导航栏后方滚动</string>
     <string name="settings_file_name_ellipsize_title">显示长文件名</string>
@@ -785,4 +787,19 @@
     <string name="storage_volume_name">名称</string>
     <string name="storage_volume_partition_numbered">分区 %1$d</string>
     <string name="file_job_progress_title">正在进行的操作</string>
+    <string name="navigation_trash">回收站</string>
+    <string name="trash_title">回收站</string>
+    <string name="trash_empty">回收站为空</string>
+    <string name="trash_moved_toast">已移至回收站</string>
+    <string name="trash_moved_count_toast">已将 %1$d 项移至回收站</string>
+    <string name="trash_restore">还原</string>
+    <string name="trash_restored_toast">已还原</string>
+    <string name="trash_restored_count_toast">已还原 %1$d 项</string>
+    <string name="trash_delete_permanently">彻底删除</string>
+    <string name="trash_empty_action">清空回收站</string>
+    <string name="trash_confirm_delete_message">确定要彻底删除 %1$s 吗？此操作无法恢复。</string>
+    <string name="trash_confirm_delete_multiple_message">确定要彻底删除这 %1$d 项吗？此操作无法恢复。</string>
+    <string name="trash_confirm_empty_message">确定要清空回收站吗？所有内容将被彻底删除，无法恢复。</string>
+    <string name="trash_original_path_format">原位置：%1$s</string>
+    <string name="trash_deleted_at_format">删除于 %1$s</string>
 </resources>
