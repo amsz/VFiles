@@ -55,6 +55,7 @@ import me.zhanghai.android.files.R
 import me.zhanghai.android.files.filelist.FileSortOptions.By
 import me.zhanghai.android.files.filelist.FileSortOptions.Order
 import me.zhanghai.android.files.navigation.NavigationRootMap
+import me.zhanghai.android.files.provider.archive.ZipArchiveEditor
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.ui.ActionButton
 import me.zhanghai.android.files.ui.MenuDivider
@@ -236,6 +237,8 @@ private fun SelectionActions(
 ) {
     val isAnyFileReadOnly = selectedFiles.any { it.path.fileSystem.isReadOnly }
     val areAllFilesArchivePaths = selectedFiles.all { it.path.isArchivePath }
+    val canDelete = !isAnyFileReadOnly ||
+        selectedFiles.all { ZipArchiveEditor.isEditableZipEntry(it.path) }
     if (!isAnyFileReadOnly) {
         ActionButton(R.drawable.cut_icon_control_normal_24dp, stringResource(R.string.cut)) {
             controller.cutFiles(selectedFiles)
@@ -251,7 +254,7 @@ private fun SelectionActions(
             controller.copyFiles(selectedFiles)
         }
     }
-    if (!isAnyFileReadOnly) {
+    if (canDelete) {
         ActionButton(R.drawable.delete_icon_control_normal_24dp, stringResource(R.string.delete)) {
             controller.confirmDeleteFiles(selectedFiles)
         }

@@ -76,6 +76,7 @@ import me.zhanghai.android.files.file.fileSize
 import me.zhanghai.android.files.file.formatShort
 import me.zhanghai.android.files.file.iconRes
 import me.zhanghai.android.files.file.isApk
+import me.zhanghai.android.files.provider.archive.ZipArchiveEditor
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.common.isEncrypted
 import me.zhanghai.android.files.ui.MenuDivider
@@ -617,6 +618,8 @@ private fun FileItemMenuItems(
             R.drawable.rename_icon_control_normal_24dp, stringResource(R.string.rename),
             actions::showRenameFileDialog
         )
+    }
+    if (!isReadOnly || ZipArchiveEditor.isEditableZipEntry(file.path)) {
         Item(
             R.drawable.delete_icon_control_normal_24dp, stringResource(R.string.delete),
             actions::confirmDeleteFile

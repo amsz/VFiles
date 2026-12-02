@@ -61,6 +61,7 @@ coil-compose = { module = "io.coil-kt.coil3:coil-compose" }
 coil-gif = { module = "io.coil-kt.coil3:coil-gif" }
 coil-svg = { module = "io.coil-kt.coil3:coil-svg" }
 coil-video = { module = "io.coil-kt.coil3:coil-video" }
+commons-compress = { module = "org.apache.commons:commons-compress", version = "1.27.1" }
 commons-net = { module = "commons-net:commons-net", version = "3.13.0" }
 # We need https://github.com/bitfireAT/dav4jvm/commit/c1bc14348831bcdb00f3a6eec4859b81c7dc3728 ,
 # and this is the last commit built on OkHttp (later releases moved to Ktor).

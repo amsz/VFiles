@@ -224,6 +224,7 @@ dependencies {
     implementation(libs.coil.gif)
     implementation(libs.coil.svg)
     implementation(libs.coil.video)
+    implementation(libs.commons.compress)
     implementation(libs.commons.net)
     implementation(libs.dav4jvm) {
         exclude(group = "org.ogce", module = "xpp3")

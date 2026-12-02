@@ -69,6 +69,7 @@ import me.zhanghai.android.files.filejob.FileJobService
 import me.zhanghai.android.files.music.MusicPlayerActivity
 import me.zhanghai.android.files.navigation.BookmarkDirectories
 import me.zhanghai.android.files.navigation.BookmarkDirectory
+import me.zhanghai.android.files.provider.archive.ZipArchiveEditor
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.common.newOutputStream
 import me.zhanghai.android.files.provider.linux.isLinuxPath
@@ -503,7 +504,21 @@ class FileListController(
     }
 
     fun deleteFiles(files: FileItemSet) {
-        FileJobService.delete(makePathListForJob(files), activity)
+        val paths = makePathListForJob(files)
+        if (paths.all { ZipArchiveEditor.isEditableZipEntry(it) }) {
+            viewModel.selectFiles(files, false)
+            activity.lifecycleScope.launch {
+                try {
+                    ZipArchiveEditor.deleteEntries(paths)
+                    viewModel.reload()
+                } catch (e: IOException) {
+                    e.printStackTrace()
+                    activity.showToast(e.toString())
+                }
+            }
+            return
+        }
+        FileJobService.delete(paths, activity)
         viewModel.selectFiles(files, false)
     }
 
