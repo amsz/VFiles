@@ -259,6 +259,7 @@ fun FileListScreen(controller: FileListController, viewModel: FileListViewModel)
     }
     val focusTarget = remember { FileFocusTarget() }
     var lastLoadedPath by remember { mutableStateOf(currentPath) }
+    var highlightedPath by remember { mutableStateOf<Path?>(null) }
     // It moves there in a newly opened folder, or back to the folder that was left in its parent.
     val isFileListLoaded = fileListStateful is Success
     LaunchedEffect(currentPath, isFileListLoaded) {
@@ -267,15 +268,18 @@ fun FileListScreen(controller: FileListController, viewModel: FileListViewModel)
         }
         val leftPath = lastLoadedPath
         lastLoadedPath = currentPath
-        if (!isKeyboardMode || drawerState.isOpen) {
-            return@LaunchedEffect
-        }
         val displayedFiles = viewModel.displayedFiles
         // An archive that was left isn't below this folder, it's a file system of its own.
         val leftFileIndex = if (leftPath != currentPath) {
             displayedFiles.indexOfFirst { leftPath.startsWith(it.listablePath) }
         } else {
             -1
+        }
+        if (leftPath != currentPath) {
+            highlightedPath = displayedFiles.getOrNull(leftFileIndex)?.path
+        }
+        if (!isKeyboardMode || drawerState.isOpen) {
+            return@LaunchedEffect
         }
         val isLeftFileFocused = leftFileIndex != -1 && focusTarget.requestFocus(
             displayedFiles[leftFileIndex].path, leftFileIndex, controller.gridState
@@ -372,6 +376,7 @@ fun FileListScreen(controller: FileListController, viewModel: FileListViewModel)
             isViewSortPathSpecific = isViewSortPathSpecific,
             pickOptions = pickOptions,
             selectedFiles = selectedFiles,
+            highlightedPath = highlightedPath,
             pasteState = pasteState,
             isSearching = searchState.isSearching,
             isSearchViewExpanded = isSearchViewExpanded,
@@ -552,6 +557,7 @@ private fun FileListScaffold(
     isViewSortPathSpecific: Boolean,
     pickOptions: PickOptions?,
     selectedFiles: FileItemSet,
+    highlightedPath: Path?,
     pasteState: PasteState,
     isSearching: Boolean,
     isSearchViewExpanded: Boolean,
@@ -764,6 +770,7 @@ private fun FileListScaffold(
                     sortOptions = sortOptions,
                     pickOptions = pickOptions,
                     selectedFiles = selectedFiles,
+                    highlightedPath = highlightedPath,
                     isSearching = isSearching,
                     gridState = gridState,
                     topPadding = if (isListBehindAppBar) appBarHeight else 0.dp,
@@ -1107,6 +1114,7 @@ private fun FileListContent(
     sortOptions: FileSortOptions,
     pickOptions: PickOptions?,
     selectedFiles: FileItemSet,
+    highlightedPath: Path?,
     isSearching: Boolean,
     gridState: LazyGridState,
     topPadding: Dp,
@@ -1147,6 +1155,7 @@ private fun FileListContent(
                 sortOptions = sortOptions,
                 pickOptions = pickOptions,
                 selectedFiles = selectedFiles,
+                highlightedPath = highlightedPath,
                 isSearching = isSearching,
                 gridState = gridState,
                 iconBitmapCache = iconBitmapCache,
@@ -1240,6 +1249,7 @@ private fun FileGrid(
     sortOptions: FileSortOptions,
     pickOptions: PickOptions?,
     selectedFiles: FileItemSet,
+    highlightedPath: Path?,
     isSearching: Boolean,
     gridState: LazyGridState,
     iconBitmapCache: IconBitmapCache,
@@ -1331,6 +1341,7 @@ private fun FileGrid(
                             FileListItem(
                                 file = file,
                                 isSelected = file in selectedFiles,
+                                isHighlighted = file.path == highlightedPath,
                                 isEnabled = isEnabled,
                                 isPicking = pickOptions != null,
                                 nameEllipsize = nameEllipsize,
@@ -1349,6 +1360,7 @@ private fun FileGrid(
                             FileGridItem(
                                 file = file,
                                 isSelected = file in selectedFiles,
+                                isHighlighted = file.path == highlightedPath,
                                 isEnabled = isEnabled,
                                 isPicking = pickOptions != null,
                                 onClick = { controller.onFileClick(file) },

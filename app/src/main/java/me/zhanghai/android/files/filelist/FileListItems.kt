@@ -102,6 +102,7 @@ interface FileItemActions {
 }
 
 private const val SELECTED_ALPHA = 0.12f
+private const val HIGHLIGHTED_ALPHA = 0.08f
 private val GRID_ITEM_SHAPE = RoundedCornerShape(12.dp)
 private val GRID_THUMBNAIL_SHAPE = RoundedCornerShape(8.dp)
 private const val DISABLED_ALPHA = 0.38f
@@ -130,6 +131,7 @@ private val MENU_BUTTON_MARGIN_START =
 fun FileListItem(
     file: FileItem,
     isSelected: Boolean,
+    isHighlighted: Boolean = false,
     isEnabled: Boolean,
     isPicking: Boolean,
     nameEllipsize: TextUtils.TruncateAt,
@@ -145,7 +147,7 @@ fun FileListItem(
         modifier = modifier
             .fillMaxWidth()
             .height(72.dp)
-            .background(selectedBackgroundColor(isSelected))
+            .background(itemBackgroundColor(isSelected, isHighlighted))
             .focusRequester(controls.item)
             .focusProperties { right = controls.menu }
             .onMenuKey { if (isEnabled) controls.showMenu() }
@@ -198,6 +200,7 @@ fun FileListItem(
 fun FileGridItem(
     file: FileItem,
     isSelected: Boolean,
+    isHighlighted: Boolean = false,
     isEnabled: Boolean,
     isPicking: Boolean,
     onClick: () -> Unit,
@@ -212,7 +215,7 @@ fun FileGridItem(
         modifier = modifier
             .padding(4.dp)
             .clip(shape)
-            .background(selectedBackgroundColor(isSelected), shape)
+            .background(itemBackgroundColor(isSelected, isHighlighted), shape)
             .focusRequester(controls.item)
             .focusProperties { right = controls.menu }
             .onMenuKey { if (isEnabled) controls.showMenu() }
@@ -273,11 +276,11 @@ private fun Modifier.disabledAlpha(isEnabled: Boolean): Modifier =
     if (isEnabled) this else alpha(DISABLED_ALPHA)
 
 @Composable
-private fun selectedBackgroundColor(isSelected: Boolean): Color =
-    if (isSelected) {
-        MaterialTheme.colorScheme.primary.copy(alpha = SELECTED_ALPHA)
-    } else {
-        Color.Transparent
+private fun itemBackgroundColor(isSelected: Boolean, isHighlighted: Boolean): Color =
+    when {
+        isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = SELECTED_ALPHA)
+        isHighlighted -> MaterialTheme.colorScheme.primary.copy(alpha = HIGHLIGHTED_ALPHA)
+        else -> Color.Transparent
     }
 
 private class FileItemControls {
