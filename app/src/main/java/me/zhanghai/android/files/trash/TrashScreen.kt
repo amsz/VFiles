@@ -5,6 +5,7 @@
 
 package me.zhanghai.android.files.trash
 
+import android.os.Environment
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -53,6 +54,7 @@ import me.zhanghai.android.files.ui.ActionButton
 import me.zhanghai.android.files.ui.AppScaffold
 import me.zhanghai.android.files.ui.ConfirmationDialog
 import me.zhanghai.android.files.util.showToast
+import java.io.File
 import java.io.IOException
 import java.time.Instant
 
@@ -303,8 +305,11 @@ private fun TrashListItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            val displayOriginalPath = remember(item.originalPath) {
+                formatTrashOriginalPath(item.originalPath)
+            }
             Text(
-                text = stringResource(R.string.trash_original_path_format, item.originalPath),
+                text = stringResource(R.string.trash_original_path_format, displayOriginalPath),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -332,5 +337,14 @@ private fun TrashListItem(
                 )
             }
         }
+    }
+}
+
+private fun formatTrashOriginalPath(originalPath: String): String {
+    val primaryPrefix = Environment.getExternalStorageDirectory().absolutePath + File.separator
+    return if (originalPath.startsWith(primaryPrefix)) {
+        originalPath.removePrefix(primaryPrefix)
+    } else {
+        originalPath
     }
 }
