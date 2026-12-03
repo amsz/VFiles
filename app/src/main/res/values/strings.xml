@@ -977,4 +977,7 @@
     <string name="trash_deleted_at_format">Deleted %1$s</string>
     <string name="file_create_archive_separate">Create separate archive for each item</string>
     <string name="file_create_archive_delete_sources">Delete source files after archiving</string>
+    <string name="trash_undo_single_format">Deleted (%1$ds)</string>
+    <string name="trash_undo_multiple_format">Deleted %1$d items (%2$ds)</string>
+    <string name="trash_undo_action">Undo</string>
 </resources>

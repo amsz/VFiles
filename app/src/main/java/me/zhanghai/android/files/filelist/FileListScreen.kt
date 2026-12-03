@@ -143,6 +143,7 @@ import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.storage.StorageVolumeList
 import me.zhanghai.android.files.theme.NavigationBarBackgroundEffect
 import me.zhanghai.android.files.theme.StatusBarBackgroundEffect
+import me.zhanghai.android.files.trash.TrashUndoBar
 import me.zhanghai.android.files.ui.ActionButton
 import me.zhanghai.android.files.ui.AppScaffold
 import me.zhanghai.android.files.ui.FastScroller
@@ -787,6 +788,18 @@ private fun FileListScaffold(
                 SpeedDialScrim(
                     isExpanded = isSpeedDialExpanded,
                     onCollapse = { onSpeedDialExpandedChange(false) }
+                )
+                TrashUndoBar(
+                    state = controller.trashUndoState,
+                    onDismiss = controller::dismissTrashUndo,
+                    onUndo = controller::undoTrash,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            start = 16.dp,
+                            end = 88.dp,
+                            bottom = 16.dp + contentPadding.calculateBottomPadding()
+                        )
                 )
             }
         }

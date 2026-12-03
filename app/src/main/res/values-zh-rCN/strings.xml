@@ -806,4 +806,7 @@
     <string name="trash_deleted_at_format">删除于 %1$s</string>
     <string name="file_create_archive_separate">创建独立压缩文件</string>
     <string name="file_create_archive_delete_sources">压缩成功后删除源文件</string>
+    <string name="trash_undo_single_format">已删除 (%1$ds)</string>
+    <string name="trash_undo_multiple_format">已删除 %1$d 项 (%2$ds)</string>
+    <string name="trash_undo_action">撤回</string>
 </resources>

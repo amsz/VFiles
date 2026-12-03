@@ -77,6 +77,8 @@ import me.zhanghai.android.files.provider.common.delete
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.theme.LocalAppColors
 import me.zhanghai.android.files.trash.TrashManager
+import me.zhanghai.android.files.trash.TrashUndoBar
+import me.zhanghai.android.files.trash.TrashUndoState
 import me.zhanghai.android.files.ui.ConfirmationDialog
 import me.zhanghai.android.files.ui.MediaViewerError
 import me.zhanghai.android.files.ui.MediaViewerSystemUiEffect
@@ -130,6 +132,7 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
     val paths = pathList.paths
     val pagerState = rememberPagerState(initialPage = initialPosition) { paths.size }
     var pendingPageAfterDelete by remember { mutableStateOf<Int?>(null) }
+    var trashUndoState by remember { mutableStateOf<TrashUndoState?>(null) }
     var isSystemUiShown by rememberSaveable { mutableStateOf(true) }
     var pathToDelete by remember { mutableStateOf<Path?>(null) }
     val coroutineScope = rememberCoroutineScope()
@@ -202,10 +205,16 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
         val currentPath = paths[pagerState.currentPage.coerceIn(paths.indices)]
         val deleteCurrentImage: () -> Unit = {
             if (TrashManager.canTrash(currentPath)) {
+                val deletedIndex = paths.indexOf(currentPath).coerceAtLeast(0)
                 coroutineScope.launch {
                     try {
-                        TrashManager.moveToTrash(listOf(currentPath))
-                        context.showToast(R.string.trash_moved_toast)
+                        val movedItems = TrashManager.moveToTrash(listOf(currentPath))
+                        val hasRemaining = paths.any { it != currentPath }
+                        if (hasRemaining && movedItems.isNotEmpty()) {
+                            trashUndoState = TrashUndoState(movedItems, restoreIndex = deletedIndex)
+                        } else if (!hasRemaining) {
+                            context.showToast(R.string.trash_moved_toast)
+                        }
                         onImageDeleted(currentPath)
                     } catch (e: IOException) {
                         e.printStackTrace()
@@ -300,6 +309,37 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
                 }
             }
         }
+        TrashUndoBar(
+            state = trashUndoState,
+            onDismiss = { trashUndoState = null },
+            onUndo = { state ->
+                trashUndoState = null
+                coroutineScope.launch {
+                    try {
+                        val restoredPaths = TrashManager.restoreAndGetPaths(state.items)
+                        if (restoredPaths.isNotEmpty()) {
+                            val insertIndex = state.restoreIndex.coerceIn(0, paths.size)
+                            val updatedPaths = paths.toMutableList().apply {
+                                addAll(insertIndex, restoredPaths)
+                            }
+                            pendingPageAfterDelete = insertIndex
+                            pathList = PathList(updatedPaths)
+                        }
+                    } catch (e: IOException) {
+                        e.printStackTrace()
+                        context.showToast(e.toString())
+                    }
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = if (isSystemUiShown) 60.dp else 16.dp
+                )
+        )
     }
     LaunchedEffect(focusRequester) { focusRequester.requestFocus() }
 

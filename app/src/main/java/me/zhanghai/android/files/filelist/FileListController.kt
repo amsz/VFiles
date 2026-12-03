@@ -77,6 +77,7 @@ import me.zhanghai.android.files.settings.FileOpenAppCategory
 import me.zhanghai.android.files.settings.FileOpenDefaultApps
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.trash.TrashManager
+import me.zhanghai.android.files.trash.TrashUndoState
 import me.zhanghai.android.files.terminal.Terminal
 import me.zhanghai.android.files.util.Success
 import me.zhanghai.android.files.util.asFileName
@@ -124,6 +125,7 @@ class FileListController(
     private var scrolledPath = viewModel.currentPath
 
     var dialog: FileListDialog? by mutableStateOf(null)
+    var trashUndoState: TrashUndoState? by mutableStateOf(null)
 
     private val _overflowMenuRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     /** Opens the overflow menu of the app bar shown, if it has one. */
@@ -483,14 +485,9 @@ class FileListController(
             viewModel.selectFiles(files, false)
             activity.lifecycleScope.launch {
                 try {
-                    val count = TrashManager.moveToTrash(paths)
-                    if (count > 0) {
-                        val message = if (count == 1) {
-                            activity.getString(R.string.trash_moved_toast)
-                        } else {
-                            activity.getString(R.string.trash_moved_count_toast, count)
-                        }
-                        activity.showToast(message)
+                    val movedItems = TrashManager.moveToTrash(paths)
+                    if (movedItems.isNotEmpty()) {
+                        trashUndoState = TrashUndoState(movedItems)
                     }
                     viewModel.reload()
                 } catch (e: IOException) {
@@ -501,6 +498,23 @@ class FileListController(
             return
         }
         dialog = FileListDialog.ConfirmDeleteFiles(files)
+    }
+
+    fun dismissTrashUndo() {
+        trashUndoState = null
+    }
+
+    fun undoTrash(state: TrashUndoState) {
+        trashUndoState = null
+        activity.lifecycleScope.launch {
+            try {
+                TrashManager.restoreAndGetPaths(state.items)
+                viewModel.reload()
+            } catch (e: IOException) {
+                e.printStackTrace()
+                activity.showToast(e.toString())
+            }
+        }
     }
 
     fun deleteFiles(files: FileItemSet) {

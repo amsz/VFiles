@@ -7,6 +7,7 @@ package me.zhanghai.android.files.trash
 
 import android.os.Environment
 import java8.nio.file.Path
+import java8.nio.file.Paths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -104,9 +105,9 @@ object TrashManager {
         }
     }
 
-    suspend fun moveToTrash(paths: List<Path>): Int =
+    suspend fun moveToTrash(paths: List<Path>): List<TrashItem> =
         withContext(Dispatchers.IO) {
-            var count = 0
+            val movedItems = mutableListOf<TrashItem>()
             for (path in paths) {
                 val source = path.toFile()
                 if (!source.exists()) {
@@ -122,25 +123,36 @@ object TrashManager {
                 val dest = File(wrapperDir, source.name)
                 val isDirectory = source.isDirectory
                 val size = if (isDirectory) 0L else source.length()
+                val deletedAt = System.currentTimeMillis()
                 moveFileOrDirectory(source, dest)
                 val metaFile = File(File(trashRoot, META_DIR_NAME), "$id.json")
+                val item = TrashItem(
+                    id = id,
+                    trashRootPath = trashRoot.absolutePath,
+                    originalPath = source.absolutePath,
+                    trashedPath = dest.absolutePath,
+                    name = source.name,
+                    isDirectory = isDirectory,
+                    size = size,
+                    deletedAt = deletedAt
+                )
                 val json = JSONObject().apply {
-                    put("id", id)
-                    put("trashRootPath", trashRoot.absolutePath)
-                    put("originalPath", source.absolutePath)
-                    put("trashedPath", dest.absolutePath)
-                    put("name", source.name)
-                    put("isDirectory", isDirectory)
-                    put("size", size)
-                    put("deletedAt", System.currentTimeMillis())
+                    put("id", item.id)
+                    put("trashRootPath", item.trashRootPath)
+                    put("originalPath", item.originalPath)
+                    put("trashedPath", item.trashedPath)
+                    put("name", item.name)
+                    put("isDirectory", item.isDirectory)
+                    put("size", item.size)
+                    put("deletedAt", item.deletedAt)
                 }
                 metaFile.writeText(json.toString())
-                count++
+                movedItems.add(item)
             }
-            if (count > 0) {
+            if (movedItems.isNotEmpty()) {
                 notifyChanged()
             }
-            count
+            movedItems
         }
 
     suspend fun listItems(): List<TrashItem> =
@@ -174,9 +186,11 @@ object TrashManager {
             items.sortedByDescending { it.deletedAt }
         }
 
-    suspend fun restore(items: List<TrashItem>): Int =
+    suspend fun restore(items: List<TrashItem>): Int = restoreAndGetPaths(items).size
+
+    suspend fun restoreAndGetPaths(items: List<TrashItem>): List<Path> =
         withContext(Dispatchers.IO) {
-            var count = 0
+            val restoredPaths = mutableListOf<Path>()
             for (item in items) {
                 val trashed = File(item.trashedPath)
                 if (trashed.exists()) {
@@ -187,14 +201,14 @@ object TrashManager {
                     }
                     val target = createUniqueTarget(original)
                     moveFileOrDirectory(trashed, target)
-                    count++
+                    restoredPaths.add(Paths.get(target.toURI()))
                 }
                 cleanupMetadata(item)
             }
-            if (count > 0 || items.isNotEmpty()) {
+            if (restoredPaths.isNotEmpty() || items.isNotEmpty()) {
                 notifyChanged()
             }
-            count
+            restoredPaths
         }
 
     suspend fun deletePermanently(items: List<TrashItem>) =
