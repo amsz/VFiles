@@ -668,11 +668,11 @@
     <string name="settings_file_list_animation_title">文件列表动画</string>
     <string name="settings_double_back_to_exit_title">按两次返回键退出</string>
     <string name="settings_enable_trash_title">启用回收站</string>
-    <string name="settings_enable_trash_summary">删除本地文件时免确认直接移入回收站</string>
-    <string name="settings_edge_to_edge_title">边到边显示</string>
+    <string name="settings_enable_trash_summary">删除文件时移入回收站</string>
+    <string name="settings_edge_to_edge_title">滑动时隐藏标题栏</string>
     <string name="settings_edge_to_edge_summary">内容在状态栏和导航栏后方滚动</string>
     <string name="settings_compact_mode_title">紧凑模式</string>
-    <string name="settings_compact_mode_summary">减小文件列表和侧边栏的行高与间距</string>
+    <string name="settings_compact_mode_summary">减小显示的行高与间距</string>
     <string name="settings_file_name_ellipsize_title">显示长文件名</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>省略开头</item>
@@ -761,7 +761,7 @@
     <string name="settings_default_apps_image">图片</string>
     <string name="settings_default_apps_pdf">PDF</string>
     <string name="settings_default_apps_summary">选择用哪个应用打开每种文件类型</string>
-    <string name="settings_system_file_picker_title">将 VFiles 设为默认文件选择器</string>
+    <string name="settings_system_file_picker_title">设为默认文件选择器</string>
     <string name="settings_system_file_picker_summary">应用会打开 VFiles 选择文件，Android 文件选择器已停用</string>
     <string name="settings_system_file_picker_shizuku_required">需要 Shizuku</string>
     <string name="settings_system_file_picker_shizuku_missing">Shizuku 未运行，请启动它以更改此选项</string>

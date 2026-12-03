@@ -52,7 +52,7 @@
     <string name="pref_key_double_back_to_exit">key_double_back_to_exit</string>
     <bool name="pref_default_value_double_back_to_exit">true</bool>
     <string name="pref_key_edge_to_edge">key_edge_to_edge</string>
-    <bool name="pref_default_value_edge_to_edge">false</bool>
+    <bool name="pref_default_value_edge_to_edge">true</bool>
     <string name="pref_key_enable_trash">key_enable_trash</string>
     <bool name="pref_default_value_enable_trash">false</bool>
     <string name="pref_key_compact_mode">key_compact_mode</string>
