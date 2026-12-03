@@ -47,24 +47,6 @@ import me.zhanghai.android.files.util.supportsExternalStorageManager
 val navigationItems: List<NavigationItem?>
     get() =
         mutableListOf<NavigationItem?>().apply {
-            val bookmarkDirectoryItems = bookmarkDirectoryItems
-            if (bookmarkDirectoryItems.isNotEmpty()) {
-                addAll(bookmarkDirectoryItems)
-            } else {
-                // No bookmarks yet: show a subtle hint so users discover the feature. It
-                // disappears automatically as soon as the first bookmark is added.
-                add(BookmarksHintItem())
-            }
-            val standardDirectoryItems = standardDirectoryItems
-            if (standardDirectoryItems.isNotEmpty()) {
-                if (isNotEmpty()) {
-                    add(null)
-                }
-                addAll(standardDirectoryItems)
-            }
-            if (isNotEmpty()) {
-                add(null)
-            }
             addAll(storageItems)
             if (Environment::class.supportsExternalStorageManager()) {
                 // Starting with R, we can get read/write access to non-primary storage volumes with
@@ -74,6 +56,20 @@ val navigationItems: List<NavigationItem?>
                 addAll(storageVolumeItems)
             }
             add(AddStorageItem())
+            val standardDirectoryItems = standardDirectoryItems
+            if (standardDirectoryItems.isNotEmpty()) {
+                add(null)
+                addAll(standardDirectoryItems)
+            }
+            add(null)
+            val bookmarkDirectoryItems = bookmarkDirectoryItems
+            if (bookmarkDirectoryItems.isNotEmpty()) {
+                addAll(bookmarkDirectoryItems)
+            } else {
+                // No bookmarks yet: show a subtle hint so users discover the feature. It
+                // disappears automatically as soon as the first bookmark is added.
+                add(BookmarksHintItem())
+            }
             add(null)
             addAll(menuItems)
         }
