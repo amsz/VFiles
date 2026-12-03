@@ -129,12 +129,35 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
     var pathList by rememberSaveable { mutableStateOf(PathList(initialPaths)) }
     val paths = pathList.paths
     val pagerState = rememberPagerState(initialPage = initialPosition) { paths.size }
+    var pendingPageAfterDelete by remember { mutableStateOf<Int?>(null) }
     var isSystemUiShown by rememberSaveable { mutableStateOf(true) }
     var pathToDelete by remember { mutableStateOf<Path?>(null) }
     val coroutineScope = rememberCoroutineScope()
     val tapNavigator = rememberPagerTapNavigator(pagerState)
     val focusRequester = remember { FocusRequester() }
     MediaViewerSystemUiEffect(isSystemUiShown)
+    LaunchedEffect(pathList, pendingPageAfterDelete) {
+        val targetPage = pendingPageAfterDelete ?: return@LaunchedEffect
+        pendingPageAfterDelete = null
+        if (paths.isNotEmpty()) {
+            pagerState.scrollToPage(targetPage.coerceIn(0, paths.lastIndex))
+        }
+    }
+    val onImageDeleted: (Path) -> Unit = { deletedPath ->
+        val deletedIndex = paths.indexOf(deletedPath)
+        val remainingPaths = paths.filter { it != deletedPath }
+        if (remainingPaths.isEmpty()) {
+            activity?.finish()
+        } else {
+            val targetPage = if (deletedIndex in 0 until remainingPaths.size) {
+                deletedIndex
+            } else {
+                remainingPaths.lastIndex
+            }
+            pendingPageAfterDelete = targetPage
+            pathList = PathList(remainingPaths)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -162,10 +185,11 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
             beyondViewportPageCount = 1,
-            key = { paths[it] }
+            key = { page -> paths.getOrNull(page)?.toUri()?.toString() ?: page }
         ) { page ->
+            val pagePath = paths.getOrNull(page) ?: return@HorizontalPager
             ImageViewerPage(
-                path = paths[page],
+                path = pagePath,
                 // Pages on the right are drawn behind the current one.
                 modifier = Modifier
                     .zIndex(-page.toFloat())
@@ -182,12 +206,7 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
                     try {
                         TrashManager.moveToTrash(listOf(currentPath))
                         context.showToast(R.string.trash_moved_toast)
-                        val remainingPaths = paths - currentPath
-                        if (remainingPaths.isEmpty()) {
-                            activity?.finish()
-                        } else {
-                            pathList = PathList(remainingPaths)
-                        }
+                        onImageDeleted(currentPath)
                     } catch (e: IOException) {
                         e.printStackTrace()
                         context.showToast(e.toString())
@@ -296,12 +315,8 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
                     context.showToast(e.toString())
                     return@ConfirmationDialog
                 }
-                val remainingPaths = paths - path
-                if (remainingPaths.isEmpty()) {
-                    activity?.finish()
-                } else {
-                    pathList = PathList(remainingPaths)
-                }
+                onImageDeleted(path)
+                pathToDelete = null
             },
             onDismissRequest = { pathToDelete = null }
         )
