@@ -57,7 +57,8 @@ import kotlin.math.abs
 fun MediaViewerTopAppBar(
     title: String,
     subtitle: String?,
-    actions: @Composable RowScope.() -> Unit
+    actions: @Composable RowScope.() -> Unit,
+    containerAlpha: Float = 1f
 ) {
     val appColors = LocalAppColors.current
     AppTopAppBar(
@@ -65,7 +66,7 @@ fun MediaViewerTopAppBar(
         subtitle = subtitle,
         actions = actions,
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = appColors.appBarContainer,
+            containerColor = appColors.appBarContainer.copy(alpha = containerAlpha),
             navigationIconContentColor = appColors.onAppBar,
             titleContentColor = appColors.onAppBar,
             actionIconContentColor = appColors.onAppBar,
@@ -161,7 +162,8 @@ private const val TAP_PAGE_ANIMATION_MILLIS = 150
 /** Accumulates rapid page-turn taps so multiple taps during an animation advance by all taps. */
 class PagerTapNavigator(
     private val pagerState: PagerState,
-    private val coroutineScope: CoroutineScope
+    private val coroutineScope: CoroutineScope,
+    private val onBoundaryReached: ((isStart: Boolean) -> Unit)? = null
 ) {
     private var targetPage = pagerState.currentPage
     private var scrollJob: Job? = null
@@ -171,6 +173,9 @@ class PagerTapNavigator(
         val basePage = if (scrollJob?.isActive == true) targetPage else pagerState.currentPage
         val nextPage = (basePage + delta).coerceIn(0, maxPage)
         if (nextPage == basePage && scrollJob?.isActive != true) {
+            if (delta != 0) {
+                onBoundaryReached?.invoke(delta < 0)
+            }
             return
         }
         targetPage = nextPage
@@ -185,9 +190,14 @@ class PagerTapNavigator(
 }
 
 @Composable
-fun rememberPagerTapNavigator(pagerState: PagerState): PagerTapNavigator {
+fun rememberPagerTapNavigator(
+    pagerState: PagerState,
+    onBoundaryReached: ((isStart: Boolean) -> Unit)? = null
+): PagerTapNavigator {
     val coroutineScope = rememberCoroutineScope()
-    return remember(pagerState, coroutineScope) { PagerTapNavigator(pagerState, coroutineScope) }
+    return remember(pagerState, coroutineScope, onBoundaryReached) {
+        PagerTapNavigator(pagerState, coroutineScope, onBoundaryReached)
+    }
 }
 
 /**

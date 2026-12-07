@@ -983,4 +983,8 @@
     <string name="trash_progress_restore">Restoring</string>
     <string name="trash_progress_delete">Deleting</string>
     <string name="trash_progress_empty">Emptying</string>
+    <string name="image_viewer_first_image_toast">Already at first image</string>
+    <string name="image_viewer_last_image_toast">Already at last image</string>
+    <string name="image_viewer_previous_10">Prev 10</string>
+    <string name="image_viewer_next_10">Next 10</string>
 </resources>

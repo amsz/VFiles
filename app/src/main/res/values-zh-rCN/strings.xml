@@ -812,4 +812,8 @@
     <string name="trash_progress_restore">正在还原</string>
     <string name="trash_progress_delete">正在删除</string>
     <string name="trash_progress_empty">正在清空</string>
+    <string name="image_viewer_first_image_toast">已经是第一张</string>
+    <string name="image_viewer_last_image_toast">已经是最后一张</string>
+    <string name="image_viewer_previous_10">上10页</string>
+    <string name="image_viewer_next_10">下10页</string>
 </resources>

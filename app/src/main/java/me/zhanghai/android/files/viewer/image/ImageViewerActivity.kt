@@ -7,6 +7,7 @@ package me.zhanghai.android.files.viewer.image
 
 import android.content.Intent
 import android.os.Parcelable
+import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -136,7 +137,17 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
     var isSystemUiShown by rememberSaveable { mutableStateOf(true) }
     var pathToDelete by remember { mutableStateOf<Path?>(null) }
     val coroutineScope = rememberCoroutineScope()
-    val tapNavigator = rememberPagerTapNavigator(pagerState)
+    var boundaryToast by remember { mutableStateOf<Toast?>(null) }
+    val showBoundaryToast: (Boolean) -> Unit = { isStart ->
+        boundaryToast?.cancel()
+        val messageRes = if (isStart) {
+            R.string.image_viewer_first_image_toast
+        } else {
+            R.string.image_viewer_last_image_toast
+        }
+        boundaryToast = Toast.makeText(context, messageRes, Toast.LENGTH_SHORT).apply { show() }
+    }
+    val tapNavigator = rememberPagerTapNavigator(pagerState, onBoundaryReached = showBoundaryToast)
     val focusRequester = remember { FocusRequester() }
     MediaViewerSystemUiEffect(isSystemUiShown)
     LaunchedEffect(pathList, pendingPageAfterDelete) {
@@ -261,7 +272,8 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
                             deleteCurrentImage()
                         }
                     }
-                }
+                },
+                containerAlpha = VIEWER_BAR_ALPHA
             )
         }
         AnimatedVisibility(
@@ -272,9 +284,16 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
         ) {
             val appColors = LocalAppColors.current
             val isCompactMode by Settings.COMPACT_MODE.flow.collectAsState()
+            val buttonModifier = if (isCompactMode) Modifier.heightIn(min = 32.dp) else Modifier
+            val buttonPadding = if (isCompactMode) {
+                PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+            } else {
+                ButtonDefaults.TextButtonContentPadding
+            }
+            val buttonColors = ButtonDefaults.textButtonColors(contentColor = appColors.onAppBar)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = appColors.appBarContainer.copy(alpha = 0.85f),
+                color = appColors.appBarContainer.copy(alpha = VIEWER_BAR_ALPHA),
                 contentColor = appColors.onAppBar
             ) {
                 Row(
@@ -285,18 +304,22 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
                             horizontal = 16.dp,
                             vertical = if (isCompactMode) 0.dp else 4.dp
                         ),
-                    horizontalArrangement = Arrangement.Center,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(
+                        onClick = { tapNavigator.navigateBy(-10) },
+                        modifier = buttonModifier,
+                        contentPadding = buttonPadding,
+                        colors = buttonColors
+                    ) {
+                        Text(text = stringResource(R.string.image_viewer_previous_10))
+                    }
+                    TextButton(
                         onClick = deleteCurrentImage,
-                        modifier = if (isCompactMode) Modifier.heightIn(min = 32.dp) else Modifier,
-                        contentPadding = if (isCompactMode) {
-                            PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                        } else {
-                            ButtonDefaults.TextButtonContentPadding
-                        },
-                        colors = ButtonDefaults.textButtonColors(contentColor = appColors.onAppBar)
+                        modifier = buttonModifier,
+                        contentPadding = buttonPadding,
+                        colors = buttonColors
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.delete_icon_control_normal_24dp),
@@ -305,6 +328,14 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
                         )
                         Spacer(modifier = Modifier.width(if (isCompactMode) 6.dp else 8.dp))
                         Text(text = stringResource(R.string.delete))
+                    }
+                    TextButton(
+                        onClick = { tapNavigator.navigateBy(10) },
+                        modifier = buttonModifier,
+                        contentPadding = buttonPadding,
+                        colors = buttonColors
+                    ) {
+                        Text(text = stringResource(R.string.image_viewer_next_10))
                     }
                 }
             }
@@ -427,3 +458,5 @@ private fun ImageViewerPage(
         }
     }
 }
+
+private const val VIEWER_BAR_ALPHA = 0.45f
