@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -71,6 +72,7 @@ private fun TrashScreen() {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val version by TrashManager.versionFlow.collectAsStateWithLifecycle()
+    val progress by TrashManager.progressFlow.collectAsStateWithLifecycle()
     val isCompactMode by Settings.COMPACT_MODE.flow.collectAsState()
     var items by remember { mutableStateOf<List<TrashItem>?>(null) }
     var selectedIds by remember { mutableStateOf(emptySet<String>()) }
@@ -109,91 +111,135 @@ private fun TrashScreen() {
         }
     }
 
+    val currentProgress = progress
+    val isBusy = currentProgress != null
+    val subtitle = if (currentProgress != null) {
+        val opLabel = when (currentProgress.operation) {
+            TrashOperation.RESTORE -> stringResource(R.string.trash_progress_restore)
+            TrashOperation.DELETE -> stringResource(R.string.trash_progress_delete)
+            TrashOperation.EMPTY -> stringResource(R.string.trash_progress_empty)
+        }
+        val percent = if (currentProgress.total > 0) {
+            (currentProgress.current * 100) / currentProgress.total
+        } else {
+            0
+        }
+        "$opLabel · ${currentProgress.current}/${currentProgress.total} ($percent%)"
+    } else {
+        null
+    }
+
     AppScaffold(
         title = if (selectedItems.isNotEmpty()) {
             stringResource(R.string.file_list_select_title_format, selectedItems.size)
         } else {
             stringResource(R.string.trash_title)
         },
+        subtitle = subtitle,
         actions = {
-            if (selectedItems.isNotEmpty()) {
-                ActionButton(
-                    R.drawable.restore_icon_white_24dp,
-                    stringResource(R.string.trash_restore)
-                ) {
-                    restoreItems(selectedItems)
-                }
-                ActionButton(
-                    R.drawable.delete_icon_control_normal_24dp,
-                    stringResource(R.string.trash_delete_permanently)
-                ) {
-                    confirmDeleteItems = selectedItems
-                }
-            } else if (!currentItems.isNullOrEmpty()) {
-                ActionButton(
-                    R.drawable.delete_icon_control_normal_24dp,
-                    stringResource(R.string.trash_empty_action)
-                ) {
-                    confirmEmpty = true
+            if (!isBusy) {
+                if (selectedItems.isNotEmpty()) {
+                    ActionButton(
+                        R.drawable.restore_icon_white_24dp,
+                        stringResource(R.string.trash_restore)
+                    ) {
+                        restoreItems(selectedItems)
+                    }
+                    ActionButton(
+                        R.drawable.delete_icon_control_normal_24dp,
+                        stringResource(R.string.trash_delete_permanently)
+                    ) {
+                        confirmDeleteItems = selectedItems
+                    }
+                } else if (!currentItems.isNullOrEmpty()) {
+                    ActionButton(
+                        R.drawable.delete_icon_control_normal_24dp,
+                        stringResource(R.string.trash_empty_action)
+                    ) {
+                        confirmEmpty = true
+                    }
                 }
             }
         }
     ) { contentPadding ->
-        when {
-            currentItems == null -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(contentPadding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator()
+        Box(modifier = Modifier.fillMaxSize()) {
+            when {
+                currentItems == null -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(contentPadding),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
                 }
-            }
-            currentItems.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(contentPadding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.trash_empty),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            else -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = contentPadding
-                ) {
-                    items(currentItems, key = { it.id }) { item ->
-                        TrashListItem(
-                            item = item,
-                            isSelected = item.id in selectedIds,
-                            isSelectionMode = selectedIds.isNotEmpty(),
-                            isCompactMode = isCompactMode,
-                            onClick = {
-                                selectedIds = if (item.id in selectedIds) {
-                                    selectedIds - item.id
-                                } else {
-                                    selectedIds + item.id
-                                }
-                            },
-                            onLongClick = {
-                                selectedIds = if (item.id in selectedIds) {
-                                    selectedIds - item.id
-                                } else {
-                                    selectedIds + item.id
-                                }
-                            },
-                            onRestore = { restoreItems(listOf(item)) },
-                            onDeletePermanently = { confirmDeleteItems = listOf(item) }
+                currentItems.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(contentPadding),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = stringResource(R.string.trash_empty),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = contentPadding
+                    ) {
+                        items(currentItems, key = { it.id }) { item ->
+                            TrashListItem(
+                                item = item,
+                                isSelected = item.id in selectedIds,
+                                isSelectionMode = selectedIds.isNotEmpty(),
+                                isCompactMode = isCompactMode,
+                                onClick = {
+                                    if (!isBusy) {
+                                        selectedIds = if (item.id in selectedIds) {
+                                            selectedIds - item.id
+                                        } else {
+                                            selectedIds + item.id
+                                        }
+                                    }
+                                },
+                                onLongClick = {
+                                    if (!isBusy) {
+                                        selectedIds = if (item.id in selectedIds) {
+                                            selectedIds - item.id
+                                        } else {
+                                            selectedIds + item.id
+                                        }
+                                    }
+                                },
+                                onRestore = {
+                                    if (!isBusy) restoreItems(listOf(item))
+                                },
+                                onDeletePermanently = {
+                                    if (!isBusy) confirmDeleteItems = listOf(item)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            if (currentProgress != null) {
+                val fraction = if (currentProgress.total > 0) {
+                    currentProgress.current.toFloat() / currentProgress.total
+                } else {
+                    0f
+                }
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = contentPadding.calculateTopPadding())
+                )
             }
         }
     }

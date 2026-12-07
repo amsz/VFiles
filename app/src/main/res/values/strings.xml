@@ -980,4 +980,7 @@
     <string name="trash_undo_single_format">Deleted (%1$ds)</string>
     <string name="trash_undo_multiple_format">Deleted %1$d items (%2$ds)</string>
     <string name="trash_undo_action">Undo</string>
+    <string name="trash_progress_restore">Restoring</string>
+    <string name="trash_progress_delete">Deleting</string>
+    <string name="trash_progress_empty">Emptying</string>
 </resources>

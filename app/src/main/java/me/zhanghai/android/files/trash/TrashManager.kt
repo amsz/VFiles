@@ -5,13 +5,16 @@
 
 package me.zhanghai.android.files.trash
 
+import android.media.MediaScannerConnection
 import android.os.Environment
+import androidx.core.content.ContextCompat
 import java8.nio.file.Path
 import java8.nio.file.Paths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
+import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.compat.pathCompat
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.linux.isLinuxPath
@@ -34,15 +37,31 @@ data class TrashItem(
     val deletedAt: Long
 )
 
+enum class TrashOperation {
+    RESTORE,
+    DELETE,
+    EMPTY
+}
+
+data class TrashProgress(
+    val operation: TrashOperation,
+    val current: Int,
+    val total: Int,
+    val currentName: String
+)
+
 object TrashManager {
     private const val TRASH_DIR_NAME = ".VFilesTrash"
     private const val ITEMS_DIR_NAME = "items"
     private const val META_DIR_NAME = "meta"
-    private const val NOMEDIA_FILE_NAME = ".nomedia"
 
     private val _versionFlow = MutableStateFlow(0)
     val versionFlow: StateFlow<Int>
         get() = _versionFlow
+
+    private val _progressFlow = MutableStateFlow<TrashProgress?>(null)
+    val progressFlow: StateFlow<TrashProgress?>
+        get() = _progressFlow
 
     private fun notifyChanged() {
         _versionFlow.value++
@@ -66,7 +85,7 @@ object TrashManager {
         return segments.any { it == TRASH_DIR_NAME }
     }
 
-    private fun getStorageRoots(): List<File> {
+    private fun getVolumeRoots(): List<File> {
         val roots = linkedMapOf<String, File>()
         StorageVolumeList.value
             .filter { it.isMounted }
@@ -78,16 +97,39 @@ object TrashManager {
         return roots.values.toList()
     }
 
+    private fun getAppExternalDirs(): List<File> =
+        ContextCompat.getExternalFilesDirs(application, null).filterNotNull()
+
+    private fun getTrashRoots(): List<File> {
+        val roots = linkedMapOf<String, File>()
+        getAppExternalDirs().forEach { dir ->
+            val trashDir = File(dir, TRASH_DIR_NAME)
+            roots[trashDir.absolutePath] = trashDir
+        }
+        if (roots.isEmpty()) {
+            val fallback = File(application.filesDir, TRASH_DIR_NAME)
+            roots[fallback.absolutePath] = fallback
+        }
+        return roots.values.toList()
+    }
+
     private fun resolveTrashRoot(source: File): File {
         val sourcePath = source.absolutePath
-        val matchedRoot = getStorageRoots()
+        val matchedVolume = getVolumeRoots()
             .filter {
                 sourcePath == it.absolutePath ||
                     sourcePath.startsWith(it.absolutePath + File.separatorChar)
             }
             .maxByOrNull { it.absolutePath.length }
-            ?: Environment.getExternalStorageDirectory()
-        return File(matchedRoot, TRASH_DIR_NAME)
+        val appDirs = getAppExternalDirs()
+        val matchedAppDir = if (matchedVolume != null) {
+            appDirs.firstOrNull {
+                it.absolutePath.startsWith(matchedVolume.absolutePath + File.separatorChar)
+            }
+        } else {
+            null
+        } ?: appDirs.firstOrNull() ?: application.filesDir
+        return File(matchedAppDir, TRASH_DIR_NAME)
     }
 
     private fun ensureTrashStructure(trashRoot: File) {
@@ -99,15 +141,21 @@ object TrashManager {
         if (!metaDir.exists() && !metaDir.mkdirs()) {
             throw IOException("Failed to create trash metadata directory: $metaDir")
         }
-        val nomedia = File(trashRoot, NOMEDIA_FILE_NAME)
-        if (!nomedia.exists()) {
-            runCatching { nomedia.createNewFile() }
+    }
+
+    private fun notifyMediaScanner(vararg paths: String) {
+        if (paths.isEmpty()) {
+            return
+        }
+        runCatching {
+            MediaScannerConnection.scanFile(application, paths, null, null)
         }
     }
 
     suspend fun moveToTrash(paths: List<Path>): List<TrashItem> =
         withContext(Dispatchers.IO) {
             val movedItems = mutableListOf<TrashItem>()
+            val scannedPaths = mutableListOf<String>()
             for (path in paths) {
                 val source = path.toFile()
                 if (!source.exists()) {
@@ -125,6 +173,7 @@ object TrashManager {
                 val size = if (isDirectory) 0L else source.length()
                 val deletedAt = System.currentTimeMillis()
                 moveFileOrDirectory(source, dest)
+                scannedPaths.add(source.absolutePath)
                 val metaFile = File(File(trashRoot, META_DIR_NAME), "$id.json")
                 val item = TrashItem(
                     id = id,
@@ -150,6 +199,7 @@ object TrashManager {
                 movedItems.add(item)
             }
             if (movedItems.isNotEmpty()) {
+                notifyMediaScanner(*scannedPaths.toTypedArray())
                 notifyChanged()
             }
             movedItems
@@ -158,8 +208,8 @@ object TrashManager {
     suspend fun listItems(): List<TrashItem> =
         withContext(Dispatchers.IO) {
             val items = mutableListOf<TrashItem>()
-            for (root in getStorageRoots()) {
-                val metaDir = File(File(root, TRASH_DIR_NAME), META_DIR_NAME)
+            for (trashRoot in getTrashRoots()) {
+                val metaDir = File(trashRoot, META_DIR_NAME)
                 val metaFiles = metaDir.listFiles { file -> file.extension == "json" } ?: continue
                 for (metaFile in metaFiles) {
                     val item = runCatching {
@@ -191,42 +241,70 @@ object TrashManager {
     suspend fun restoreAndGetPaths(items: List<TrashItem>): List<Path> =
         withContext(Dispatchers.IO) {
             val restoredPaths = mutableListOf<Path>()
-            for (item in items) {
-                val trashed = File(item.trashedPath)
-                if (trashed.exists()) {
-                    val original = File(item.originalPath)
-                    val parent = original.parentFile
-                    if (parent != null && !parent.exists() && !parent.mkdirs()) {
-                        throw IOException("Failed to create restore parent directory: $parent")
+            val scannedPaths = mutableListOf<String>()
+            val total = items.size
+            try {
+                items.forEachIndexed { index, item ->
+                    if (total > 1) {
+                        _progressFlow.value = TrashProgress(
+                            TrashOperation.RESTORE, index + 1, total, item.name
+                        )
                     }
-                    val target = createUniqueTarget(original)
-                    moveFileOrDirectory(trashed, target)
-                    restoredPaths.add(Paths.get(target.toURI()))
+                    val trashed = File(item.trashedPath)
+                    if (trashed.exists()) {
+                        val original = File(item.originalPath)
+                        val parent = original.parentFile
+                        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                            throw IOException("Failed to create restore parent directory: $parent")
+                        }
+                        val target = createUniqueTarget(original)
+                        moveFileOrDirectory(trashed, target)
+                        scannedPaths.add(target.absolutePath)
+                        restoredPaths.add(Paths.get(target.toURI()))
+                    }
+                    cleanupMetadata(item)
                 }
-                cleanupMetadata(item)
-            }
-            if (restoredPaths.isNotEmpty() || items.isNotEmpty()) {
-                notifyChanged()
+            } finally {
+                _progressFlow.value = null
+                if (scannedPaths.isNotEmpty()) {
+                    notifyMediaScanner(*scannedPaths.toTypedArray())
+                }
+                if (restoredPaths.isNotEmpty() || items.isNotEmpty()) {
+                    notifyChanged()
+                }
             }
             restoredPaths
         }
 
-    suspend fun deletePermanently(items: List<TrashItem>) =
+    suspend fun deletePermanently(
+        items: List<TrashItem>,
+        operation: TrashOperation = TrashOperation.DELETE
+    ) =
         withContext(Dispatchers.IO) {
-            for (item in items) {
-                val trashed = File(item.trashedPath)
-                if (trashed.exists()) {
-                    trashed.deleteRecursively()
+            val total = items.size
+            try {
+                items.forEachIndexed { index, item ->
+                    if (total > 1 || operation == TrashOperation.EMPTY) {
+                        _progressFlow.value = TrashProgress(
+                            operation, index + 1, total, item.name
+                        )
+                    }
+                    val trashed = File(item.trashedPath)
+                    if (trashed.exists()) {
+                        trashed.deleteRecursively()
+                    }
+                    cleanupMetadata(item)
                 }
-                cleanupMetadata(item)
-            }
-            if (items.isNotEmpty()) {
-                notifyChanged()
+            } finally {
+                _progressFlow.value = null
+                if (items.isNotEmpty()) {
+                    notifyChanged()
+                }
             }
         }
 
     suspend fun emptyTrash() {
-        deletePermanently(listItems())
+        deletePermanently(listItems(), TrashOperation.EMPTY)
     }
 
     private fun cleanupMetadata(item: TrashItem) {

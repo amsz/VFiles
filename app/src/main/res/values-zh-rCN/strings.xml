@@ -809,4 +809,7 @@
     <string name="trash_undo_single_format">已删除 (%1$ds)</string>
     <string name="trash_undo_multiple_format">已删除 %1$d 项 (%2$ds)</string>
     <string name="trash_undo_action">撤回</string>
+    <string name="trash_progress_restore">正在还原</string>
+    <string name="trash_progress_delete">正在删除</string>
+    <string name="trash_progress_empty">正在清空</string>
 </resources>
