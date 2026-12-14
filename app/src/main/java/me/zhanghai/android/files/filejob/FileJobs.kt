@@ -176,6 +176,39 @@ private fun FileJob.getFileName(path: Path): String =
         path.fileName.toString()
     }
 
+internal fun unwrapSingleDirectoryArchiveRoot(
+    source: Path,
+    listChildren: (Path) -> List<Path> = { dir ->
+        try {
+            Files.newDirectoryStream(dir).use { stream ->
+                val result = mutableListOf<Path>()
+                for (child in stream) {
+                    result.add(child)
+                    if (result.size > 1) {
+                        break
+                    }
+                }
+                result
+            }
+        } catch (e: DirectoryIteratorException) {
+            throw e.cause ?: IOException(e)
+        }
+    },
+    isDirectory: (Path) -> Boolean = { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }
+): Path {
+    if (!source.isArchivePath) {
+        return source
+    }
+    val archiveFile = source.archiveFile.asByteStringListPath()
+    val archiveRoot = archiveFile.createArchiveRootPath()
+    if (source != archiveRoot) {
+        return source
+    }
+    val children = listChildren(source)
+    val singleChild = children.singleOrNull() ?: return source
+    return if (isDirectory(singleChild)) singleChild else source
+}
+
 private fun FileJob.getTargetFileName(source: Path): Path {
     if (source.isArchivePath) {
         val archiveFile = source.archiveFile.asByteStringListPath()
@@ -783,8 +816,9 @@ class CopyFileJob(private val sources: List<Path>, private val targetDirectory: 
     @Throws(IOException::class)
     override fun run() {
         val isExtract = sources.all { it.isArchivePath }
+        val effectiveSources = sources.map { unwrapSingleDirectoryArchiveRootWithUserAction(it) }
         val scanInfo = scan(
-            sources, if (isExtract) {
+            effectiveSources, if (isExtract) {
                 R.plurals.file_job_extract_scan_notification_title_format
             } else {
                 R.plurals.file_job_copy_scan_notification_title_format
@@ -792,7 +826,7 @@ class CopyFileJob(private val sources: List<Path>, private val targetDirectory: 
         )
         val transferInfo = TransferInfo(scanInfo, targetDirectory)
         val actionAllInfo = ActionAllInfo()
-        for (source in sources) {
+        for (source in effectiveSources) {
             val target = if (source.parent == targetDirectory) {
                 getTargetPathForDuplicate(source)
             } else {
@@ -800,6 +834,24 @@ class CopyFileJob(private val sources: List<Path>, private val targetDirectory: 
             }
             copyRecursively(source, target, isExtract, transferInfo, actionAllInfo)
             throwIfInterrupted()
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun unwrapSingleDirectoryArchiveRootWithUserAction(source: Path): Path {
+        while (true) {
+            try {
+                return unwrapSingleDirectoryArchiveRoot(source)
+            } catch (e: UserActionRequiredException) {
+                if (showUserAction(e)) {
+                    continue
+                }
+                throw e
+            } catch (e: InterruptedIOException) {
+                throw e
+            } catch (e: IOException) {
+                return source
+            }
         }
     }
 
