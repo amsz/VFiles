@@ -1,12 +1,4 @@
 # VFiles
-
-**English** · [Français](README.fr.md)
-
-[![Latest release](https://img.shields.io/github/v/release/Victor-root/VFiles?style=for-the-badge&logo=github&label=release)](https://github.com/Victor-root/VFiles/releases)
-[![Last update](https://img.shields.io/github/last-commit/Victor-root/VFiles/main?style=for-the-badge&logo=git&label=last%20update)](https://github.com/Victor-root/VFiles/commits/main)
-[![Android](https://img.shields.io/badge/Android-APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Victor-root/VFiles/releases/latest)
-[![Android TV](https://img.shields.io/badge/Android%20TV-supported-3DDC84?style=for-the-badge&logo=androidtv&logoColor=white)](https://github.com/Victor-root/VFiles/releases/latest)
-
 ## 📝 与上游的差异
 
 1. **返回上一级目录时高亮原文件夹**
@@ -16,7 +8,9 @@
 5. **压缩包增强** - 支持多文件独立压缩；zip/cbz包内文件支持删除
 6. **图片查看器添加底部具栏**
 7. **删除支持撤回**
-
+8. **智能解压**
+9. **支持图片压缩**
+10. **支持视频编辑**
 
 <p align="center"><strong>📱 Mobile</strong></p>
 <p align="center">
