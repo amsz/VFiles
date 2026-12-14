@@ -72,7 +72,7 @@ fun Breadcrumb(
     }
     LazyRow(
         modifier = modifier
-            .height(48.dp)
+            .height(40.dp)
             .then(if (isReadOnly) Modifier.focusProperties { canFocus = false } else Modifier),
         state = listState,
         contentPadding = contentPadding,

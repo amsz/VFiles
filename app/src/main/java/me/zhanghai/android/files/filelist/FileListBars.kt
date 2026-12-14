@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import me.zhanghai.android.files.imagecompress.ImageFormatDetector
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -88,6 +89,8 @@ fun fileListAppBarColors(isScrolled: Boolean): FileListAppBarColors {
     )
 }
 
+private val FILE_LIST_APP_BAR_HEIGHT = 56.dp
+
 @Composable
 fun FileListTopAppBar(
     title: String,
@@ -101,6 +104,7 @@ fun FileListTopAppBar(
         title = { FileListAppBarTitle(title, subtitle, isTitleScrolling, colors.content) },
         navigationIcon = navigationIcon,
         actions = actions,
+        expandedHeight = FILE_LIST_APP_BAR_HEIGHT,
         colors = topAppBarColors(colors),
         // The status bar padding is above the part that hides on scroll.
         windowInsets = TopAppBarDefaults.windowInsets.only(WindowInsetsSides.Horizontal)
@@ -163,6 +167,7 @@ fun FileListSearchAppBar(
             }
             actions()
         },
+        expandedHeight = FILE_LIST_APP_BAR_HEIGHT,
         colors = topAppBarColors(colors),
         windowInsets = TopAppBarDefaults.windowInsets.only(WindowInsetsSides.Horizontal)
     )
@@ -201,6 +206,7 @@ fun FileListSelectionAppBar(
                 SelectionActions(selectedFiles, currentPath, controller)
             }
         },
+        expandedHeight = FILE_LIST_APP_BAR_HEIGHT,
         colors = topAppBarColors(colors),
         windowInsets = TopAppBarDefaults.windowInsets.only(WindowInsetsSides.Horizontal)
     )
@@ -259,9 +265,16 @@ private fun SelectionActions(
             controller.confirmDeleteFiles(selectedFiles)
         }
     }
+    ActionButton(
+        R.drawable.select_all_icon_control_normal_24dp, stringResource(R.string.select_all)
+    ) {
+        controller.selectAllFiles()
+    }
     OverflowMenu(controller.overflowMenuRequests) { dismiss ->
         val canExtract = selectedFiles.all { it.isArchiveFile }
         val canArchive = !currentPath.fileSystem.isReadOnly
+        val canCompressImages = !isAnyFileReadOnly && !areAllFilesArchivePaths &&
+            ImageFormatDetector.canCompressSelection(selectedFiles)
         if (canExtract) {
             MenuItem(
                 R.drawable.extract_icon_control_normal_24dp,
@@ -280,19 +293,21 @@ private fun SelectionActions(
                 controller.showCreateArchiveDialog(selectedFiles)
             }
         }
-        if (canExtract || canArchive) {
+        if (canCompressImages) {
+            MenuItem(
+                R.drawable.compress_image_icon_control_normal_24dp,
+                stringResource(R.string.file_list_select_action_compress_images)
+            ) {
+                dismiss()
+                controller.showCompressImagesDialog(selectedFiles)
+            }
+        }
+        if (canExtract || canArchive || canCompressImages) {
             MenuDivider()
         }
         MenuItem(R.drawable.share_icon_control_normal_24dp, stringResource(R.string.share)) {
             dismiss()
             controller.shareFiles(selectedFiles)
-        }
-        MenuDivider()
-        MenuItem(
-            R.drawable.select_all_icon_control_normal_24dp, stringResource(R.string.select_all)
-        ) {
-            dismiss()
-            controller.selectAllFiles()
         }
     }
 }
