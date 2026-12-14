@@ -13,6 +13,7 @@ import me.zhanghai.android.files.R
 import me.zhanghai.android.files.filelist.ArchiveType
 import me.zhanghai.android.files.filelist.FileSortOptions
 import me.zhanghai.android.files.filelist.FileViewType
+import me.zhanghai.android.files.imagecompress.ImageCompressionOptions
 import me.zhanghai.android.files.filelist.OpenApkDefaultAction
 import me.zhanghai.android.files.navigation.BookmarkDirectory
 import me.zhanghai.android.files.navigation.StandardDirectorySettings
@@ -216,5 +217,11 @@ object Settings {
         BooleanSetting(
             R.string.pref_key_onboarding_completed,
             R.bool.pref_default_value_onboarding_completed
+        )
+
+    val IMAGE_COMPRESSION_OPTIONS: Setting<ImageCompressionOptions> =
+        ParcelValueSetting(
+            R.string.pref_key_image_compression_options,
+            ImageCompressionOptions()
         )
 }

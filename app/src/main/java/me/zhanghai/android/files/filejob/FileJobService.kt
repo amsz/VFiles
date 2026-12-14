@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import me.zhanghai.android.files.compat.removeFirstCompat
 import me.zhanghai.android.files.file.MimeType
+import me.zhanghai.android.files.imagecompress.ImageCompressionOptions
 import me.zhanghai.android.files.provider.common.PosixFileModeBit
 import me.zhanghai.android.files.provider.common.PosixGroup
 import me.zhanghai.android.files.provider.common.PosixUser
@@ -142,6 +143,14 @@ class FileJobService : Service() {
                 ArchiveFileJob(sources, archiveFile, format, filter, password, deleteSources),
                 context
             )
+        }
+
+        fun compressImages(
+            sources: List<Path>,
+            options: ImageCompressionOptions,
+            context: Context
+        ) {
+            startJob(CompressImagesFileJob(sources, options), context)
         }
 
         fun copy(sources: List<Path>, targetDirectory: Path, context: Context) {

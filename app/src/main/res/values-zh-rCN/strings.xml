@@ -816,4 +816,36 @@
     <string name="image_viewer_last_image_toast">已经是最后一张</string>
     <string name="image_viewer_previous_10">上10页</string>
     <string name="image_viewer_next_10">下10页</string>
+    <string name="file_item_action_compress_images">压缩图片</string>
+    <string name="image_compress_dialog_title">压缩图片</string>
+    <string name="image_compress_recursive_hint">将递归扫描所选文件夹中的图片。</string>
+    <string name="image_compress_section_mode">压缩模式</string>
+    <string name="image_compress_mode_smart">智能压缩</string>
+    <string name="image_compress_mode_quality">自定义质量</string>
+    <string name="image_compress_quality_value_format">画质：%1$d%%</string>
+    <string name="image_compress_mode_target_size">指定目标体积</string>
+    <string name="image_compress_target_size_label">目标上限</string>
+    <string name="image_compress_target_size_error">请输入至少 4 KB</string>
+    <string name="image_compress_target_strategy_quality">牺牲画质，保持宽高</string>
+    <string name="image_compress_target_strategy_resize">牺牲宽高，尽量保持画质</string>
+    <string name="image_compress_section_format">输出格式</string>
+    <string name="image_compress_format_original">原格式</string>
+    <string name="image_compress_format_webp_lossy">WebP（有损）</string>
+    <string name="image_compress_format_webp_lossless">WebP（无损）</string>
+    <string name="image_compress_format_jpeg">JPEG</string>
+    <string name="image_compress_section_output">输出方式</string>
+    <string name="image_compress_output_overwrite">原地覆盖</string>
+    <string name="image_compress_output_overwrite_desc">压缩后未变小时自动跳过（已最小）</string>
+    <string name="image_compress_output_new_file">另存为新文件</string>
+    <string name="image_compress_preserve_exif">保留 EXIF 信息</string>
+    <string name="image_compress_start_action">开始压缩</string>
+    <plurals name="file_job_compress_images_scan_notification_title_format">
+        <item quantity="other">正在扫描图片（已找到 %1$d 张）…</item>
+    </plurals>
+    <string name="file_job_compress_images_notification_title_format">正在压缩图片（%1$d/%2$d）…</string>
+    <string name="image_compress_no_images_found">未找到可压缩的图片</string>
+    <string name="image_compress_summary_success">已压缩 %1$d 张图片，节省 %2$s</string>
+    <string name="image_compress_summary_partial">已压缩 %1$d 张，跳过 %2$d 张，节省 %3$s</string>
+    <string name="image_compress_summary_all_minimal">所选图片均已最小</string>
+    <string name="image_compress_summary_failed">图片压缩失败</string>
 </resources>

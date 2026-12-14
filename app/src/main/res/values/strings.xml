@@ -987,4 +987,38 @@
     <string name="image_viewer_last_image_toast">Already at last image</string>
     <string name="image_viewer_previous_10">Prev 10</string>
     <string name="image_viewer_next_10">Next 10</string>
+    <string name="file_item_action_compress_images">Compress images</string>
+    <string name="file_list_select_action_compress_images" translatable="false">@string/file_item_action_compress_images</string>
+    <string name="image_compress_dialog_title">Compress images</string>
+    <string name="image_compress_recursive_hint">Selected folders will be scanned recursively for images.</string>
+    <string name="image_compress_section_mode">Compression mode</string>
+    <string name="image_compress_mode_smart">Smart compress</string>
+    <string name="image_compress_mode_quality">Custom quality</string>
+    <string name="image_compress_quality_value_format">Quality: %1$d%%</string>
+    <string name="image_compress_mode_target_size">Target file size</string>
+    <string name="image_compress_target_size_label">Max size</string>
+    <string name="image_compress_target_size_error">Enter at least 4 KB</string>
+    <string name="image_compress_target_strategy_quality">Reduce quality, keep dimensions</string>
+    <string name="image_compress_target_strategy_resize">Resize dimensions, keep quality</string>
+    <string name="image_compress_section_format">Output format</string>
+    <string name="image_compress_format_original">Original</string>
+    <string name="image_compress_format_webp_lossy">WebP (lossy)</string>
+    <string name="image_compress_format_webp_lossless">WebP (lossless)</string>
+    <string name="image_compress_format_jpeg">JPEG</string>
+    <string name="image_compress_section_output">Output</string>
+    <string name="image_compress_output_overwrite">Replace original</string>
+    <string name="image_compress_output_overwrite_desc">Skip automatically if already minimal</string>
+    <string name="image_compress_output_new_file">Save as new file</string>
+    <string name="image_compress_preserve_exif">Preserve EXIF metadata</string>
+    <string name="image_compress_start_action">Compress</string>
+    <plurals name="file_job_compress_images_scan_notification_title_format">
+        <item quantity="one">Scanning images (%1$d found)…</item>
+        <item quantity="other">Scanning images (%1$d found)…</item>
+    </plurals>
+    <string name="file_job_compress_images_notification_title_format">Compressing images (%1$d/%2$d)…</string>
+    <string name="image_compress_no_images_found">No supported images found</string>
+    <string name="image_compress_summary_success">Compressed %1$d image(s), saved %2$s</string>
+    <string name="image_compress_summary_partial">Compressed %1$d, skipped %2$d, saved %3$s</string>
+    <string name="image_compress_summary_all_minimal">All images are already minimal</string>
+    <string name="image_compress_summary_failed">Failed to compress images</string>
 </resources>

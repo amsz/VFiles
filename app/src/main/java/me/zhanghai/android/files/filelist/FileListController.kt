@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.application
+import me.zhanghai.android.files.imagecompress.ImageCompressionOptions
 import me.zhanghai.android.files.app.clipboardManager
 import me.zhanghai.android.files.compat.checkSelfPermissionCompat
 import me.zhanghai.android.files.file.FileItem
@@ -562,6 +563,19 @@ class FileListController(
 
     fun showCreateArchiveDialog(files: FileItemSet) {
         dialog = FileListDialog.CreateArchive(files)
+    }
+
+    override fun showCompressImagesDialog(file: FileItem) {
+        showCompressImagesDialog(fileItemSetOf(file))
+    }
+
+    fun showCompressImagesDialog(files: FileItemSet) {
+        dialog = FileListDialog.CompressImages(files)
+    }
+
+    fun compressImages(files: FileItemSet, options: ImageCompressionOptions) {
+        FileJobService.compressImages(makePathListForJob(files), options, activity)
+        viewModel.selectFiles(files, false)
     }
 
     fun archive(

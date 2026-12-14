@@ -77,6 +77,7 @@ import me.zhanghai.android.files.file.formatShort
 import me.zhanghai.android.files.file.iconRes
 import me.zhanghai.android.files.file.isApk
 import me.zhanghai.android.files.provider.archive.ZipArchiveEditor
+import me.zhanghai.android.files.imagecompress.ImageFormatDetector
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.common.isEncrypted
 import me.zhanghai.android.files.ui.MenuDivider
@@ -95,6 +96,7 @@ interface FileItemActions {
     fun showRenameFileDialog(file: FileItem)
     fun extractFile(file: FileItem)
     fun showCreateArchiveDialog(file: FileItem)
+    fun showCompressImagesDialog(file: FileItem)
     fun shareFile(file: FileItem)
     fun copyPath(file: FileItem)
     fun addBookmark(file: FileItem)
@@ -638,6 +640,15 @@ private fun FileItemMenuItems(
         Item(
             R.drawable.archive_icon_control_normal_24dp,
             stringResource(R.string.file_item_action_archive), actions::showCreateArchiveDialog
+        )
+    }
+    if (!isReadOnly && !isArchivePath &&
+        (file.attributes.isDirectory || ImageFormatDetector.isCompressibleImage(file))
+    ) {
+        Item(
+            R.drawable.compress_image_icon_control_normal_24dp,
+            stringResource(R.string.file_item_action_compress_images),
+            actions::showCompressImagesDialog
         )
     }
     MenuDivider()

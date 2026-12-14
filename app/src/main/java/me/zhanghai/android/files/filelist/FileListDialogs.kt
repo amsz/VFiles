@@ -42,6 +42,7 @@ import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.fileproperties.FilePropertiesDialog
+import me.zhanghai.android.files.imagecompress.CompressImagesDialog
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.storage.createOrLog
 import me.zhanghai.android.files.ui.ConfirmationDialog
@@ -73,6 +74,9 @@ sealed interface FileListDialog : Parcelable {
 
     @Parcelize
     class CreateArchive(val files: FileItemSet) : FileListDialog
+
+    @Parcelize
+    class CompressImages(val files: FileItemSet) : FileListDialog
 
     @Parcelize
     class NavigateToPath(val path: @WriteWith<ParcelableParceler> Path) : FileListDialog
@@ -141,6 +145,12 @@ fun FileListDialogHost(
                 files = dialog.files,
                 hasFileWithName = controller::hasFileWithName,
                 onConfirm = controller::archive,
+                onDismissRequest = onDismissRequest
+            )
+        is FileListDialog.CompressImages ->
+            CompressImagesDialog(
+                files = dialog.files,
+                onConfirm = controller::compressImages,
                 onDismissRequest = onDismissRequest
             )
         is FileListDialog.NavigateToPath ->
