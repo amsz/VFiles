@@ -23,6 +23,8 @@ jobs:
       with:
         distribution: 'temurin'
         java-version: '21'
+    - name: Set up Gradle
+      uses: gradle/actions/setup-gradle@v4
     - name: Build with Gradle
       run: ./gradlew assembleDebug lintVitalRelease
     - name: Prepare APK for release

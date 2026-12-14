@@ -5,7 +5,6 @@
 
 package me.zhanghai.android.files.trash
 
-import android.media.MediaScannerConnection
 import android.os.Environment
 import androidx.core.content.ContextCompat
 import java8.nio.file.Path
@@ -18,6 +17,7 @@ import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.compat.pathCompat
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.linux.isLinuxPath
+import me.zhanghai.android.files.provider.linux.media.MediaScanner
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.storage.StorageVolumeList
 import me.zhanghai.android.files.util.isMounted
@@ -54,6 +54,9 @@ object TrashManager {
     private const val TRASH_DIR_NAME = ".VFilesTrash"
     private const val ITEMS_DIR_NAME = "items"
     private const val META_DIR_NAME = "meta"
+    private const val NOMEDIA_FILE_NAME = ".nomedia"
+    private const val TRASH_ITEM_EXTENSION = ".vtrash"
+    private const val COPY_BUFFER_SIZE = 256 * 1024
 
     private val _versionFlow = MutableStateFlow(0)
     val versionFlow: StateFlow<Int>
@@ -85,15 +88,27 @@ object TrashManager {
         return segments.any { it == TRASH_DIR_NAME }
     }
 
+    private fun File.canonicalOrAbsolutePath(): String =
+        runCatching { canonicalPath }.getOrElse { absolutePath }
+
+    private fun isSameOrChildPath(path: String, rootPath: String): Boolean =
+        path == rootPath || path.startsWith(rootPath + File.separatorChar)
+
+    private fun isInsideAndroidRestrictedDir(path: String, volumeRootPath: String): Boolean {
+        val androidDataPath = File(volumeRootPath, "Android/data").canonicalOrAbsolutePath()
+        val androidObbPath = File(volumeRootPath, "Android/obb").canonicalOrAbsolutePath()
+        return isSameOrChildPath(path, androidDataPath) || isSameOrChildPath(path, androidObbPath)
+    }
+
     private fun getVolumeRoots(): List<File> {
         val roots = linkedMapOf<String, File>()
         StorageVolumeList.value
             .filter { it.isMounted }
             .mapNotNull { it.pathCompat }
             .map(::File)
-            .forEach { roots[it.absolutePath] = it }
+            .forEach { roots[it.canonicalOrAbsolutePath()] = it }
         val primary = Environment.getExternalStorageDirectory()
-        roots.putIfAbsent(primary.absolutePath, primary)
+        roots.putIfAbsent(primary.canonicalOrAbsolutePath(), primary)
         return roots.values.toList()
     }
 
@@ -102,35 +117,51 @@ object TrashManager {
 
     private fun getTrashRoots(): List<File> {
         val roots = linkedMapOf<String, File>()
+        getVolumeRoots().forEach { volume ->
+            val trashDir = File(volume, TRASH_DIR_NAME)
+            roots[trashDir.canonicalOrAbsolutePath()] = trashDir
+        }
         getAppExternalDirs().forEach { dir ->
             val trashDir = File(dir, TRASH_DIR_NAME)
-            roots[trashDir.absolutePath] = trashDir
+            roots.putIfAbsent(trashDir.canonicalOrAbsolutePath(), trashDir)
         }
-        if (roots.isEmpty()) {
-            val fallback = File(application.filesDir, TRASH_DIR_NAME)
-            roots[fallback.absolutePath] = fallback
-        }
+        val internalFallback = File(application.filesDir, TRASH_DIR_NAME)
+        roots.putIfAbsent(internalFallback.canonicalOrAbsolutePath(), internalFallback)
         return roots.values.toList()
     }
 
     private fun resolveTrashRoot(source: File): File {
-        val sourcePath = source.absolutePath
+        val sourceDirPath = (source.parentFile ?: source).canonicalOrAbsolutePath()
         val matchedVolume = getVolumeRoots()
-            .filter {
-                sourcePath == it.absolutePath ||
-                    sourcePath.startsWith(it.absolutePath + File.separatorChar)
+            .filter { isSameOrChildPath(sourceDirPath, it.canonicalOrAbsolutePath()) }
+            .maxByOrNull { it.canonicalOrAbsolutePath().length }
+        if (matchedVolume != null) {
+            val volumeRootPath = matchedVolume.canonicalOrAbsolutePath()
+            // On Android 11+, <volume>/Android/data and <volume>/Android/obb are separate bind mounts
+            // from <volume>. Keep trashed items on the same mount as source so renameTo() stays O(1).
+            if (!isInsideAndroidRestrictedDir(sourceDirPath, volumeRootPath)) {
+                val volumeTrashRoot = File(matchedVolume, TRASH_DIR_NAME)
+                if (tryEnsureTrashStructure(volumeTrashRoot)) {
+                    return volumeTrashRoot
+                }
             }
-            .maxByOrNull { it.absolutePath.length }
-        val appDirs = getAppExternalDirs()
-        val matchedAppDir = if (matchedVolume != null) {
-            appDirs.firstOrNull {
-                it.absolutePath.startsWith(matchedVolume.absolutePath + File.separatorChar)
+            val matchedAppDir = getAppExternalDirs().firstOrNull {
+                isSameOrChildPath(it.canonicalOrAbsolutePath(), volumeRootPath)
             }
-        } else {
-            null
-        } ?: appDirs.firstOrNull() ?: application.filesDir
-        return File(matchedAppDir, TRASH_DIR_NAME)
+            if (matchedAppDir != null) {
+                return File(matchedAppDir, TRASH_DIR_NAME)
+            }
+        }
+        return File(application.filesDir, TRASH_DIR_NAME)
     }
+
+    private fun tryEnsureTrashStructure(trashRoot: File): Boolean =
+        runCatching {
+            ensureTrashStructure(trashRoot)
+            val itemsDir = File(trashRoot, ITEMS_DIR_NAME)
+            val metaDir = File(trashRoot, META_DIR_NAME)
+            itemsDir.isDirectory && itemsDir.canWrite() && metaDir.isDirectory && metaDir.canWrite()
+        }.getOrDefault(false)
 
     private fun ensureTrashStructure(trashRoot: File) {
         val itemsDir = File(trashRoot, ITEMS_DIR_NAME)
@@ -141,21 +172,32 @@ object TrashManager {
         if (!metaDir.exists() && !metaDir.mkdirs()) {
             throw IOException("Failed to create trash metadata directory: $metaDir")
         }
+        ensureNoMediaFile(trashRoot)
+        ensureNoMediaFile(itemsDir)
     }
 
-    private fun notifyMediaScanner(vararg paths: String) {
-        if (paths.isEmpty()) {
-            return
+    private fun ensureNoMediaFile(dir: File) {
+        val noMedia = File(dir, NOMEDIA_FILE_NAME)
+        if (!noMedia.exists()) {
+            val created = runCatching { noMedia.createNewFile() }.getOrDefault(false)
+            if (created) {
+                runCatching { MediaScanner.scan(noMedia) }
+            }
         }
-        runCatching {
-            MediaScannerConnection.scanFile(application, paths, null, null)
-        }
+    }
+
+    private fun notifyMediaScannerDeleted(source: File, dest: File) {
+        runCatching { MediaScanner.scan(source, isDeleted = true) }
+        runCatching { MediaScanner.scan(dest) }
+    }
+
+    private fun notifyMediaScannerRestored(target: File) {
+        runCatching { MediaScanner.scan(target) }
     }
 
     suspend fun moveToTrash(paths: List<Path>): List<TrashItem> =
         withContext(Dispatchers.IO) {
             val movedItems = mutableListOf<TrashItem>()
-            val scannedPaths = mutableListOf<String>()
             for (path in paths) {
                 val source = path.toFile()
                 if (!source.exists()) {
@@ -164,16 +206,14 @@ object TrashManager {
                 val trashRoot = resolveTrashRoot(source)
                 ensureTrashStructure(trashRoot)
                 val id = UUID.randomUUID().toString()
-                val wrapperDir = File(File(trashRoot, ITEMS_DIR_NAME), id)
-                if (!wrapperDir.mkdirs()) {
-                    throw IOException("Failed to create trash item wrapper: $wrapperDir")
-                }
-                val dest = File(wrapperDir, source.name)
+                // Dot-prefixed with a non-media extension inside .VFilesTrash/items (.nomedia)
+                // prevents MediaStore and OEM galleries from indexing trashed media files.
+                val dest = File(File(trashRoot, ITEMS_DIR_NAME), ".$id$TRASH_ITEM_EXTENSION")
                 val isDirectory = source.isDirectory
                 val size = if (isDirectory) 0L else source.length()
                 val deletedAt = System.currentTimeMillis()
                 moveFileOrDirectory(source, dest)
-                scannedPaths.add(source.absolutePath)
+                notifyMediaScannerDeleted(source, dest)
                 val metaFile = File(File(trashRoot, META_DIR_NAME), "$id.json")
                 val item = TrashItem(
                     id = id,
@@ -199,7 +239,6 @@ object TrashManager {
                 movedItems.add(item)
             }
             if (movedItems.isNotEmpty()) {
-                notifyMediaScanner(*scannedPaths.toTypedArray())
                 notifyChanged()
             }
             movedItems
@@ -228,8 +267,7 @@ object TrashManager {
                     if (File(item.trashedPath).exists()) {
                         items.add(item)
                     } else {
-                        metaFile.delete()
-                        File(item.trashedPath).parentFile?.deleteRecursively()
+                        cleanupMetadata(item)
                     }
                 }
             }
@@ -241,7 +279,6 @@ object TrashManager {
     suspend fun restoreAndGetPaths(items: List<TrashItem>): List<Path> =
         withContext(Dispatchers.IO) {
             val restoredPaths = mutableListOf<Path>()
-            val scannedPaths = mutableListOf<String>()
             val total = items.size
             try {
                 items.forEachIndexed { index, item ->
@@ -259,16 +296,13 @@ object TrashManager {
                         }
                         val target = createUniqueTarget(original)
                         moveFileOrDirectory(trashed, target)
-                        scannedPaths.add(target.absolutePath)
+                        notifyMediaScannerRestored(target)
                         restoredPaths.add(Paths.get(target.toURI()))
                     }
                     cleanupMetadata(item)
                 }
             } finally {
                 _progressFlow.value = null
-                if (scannedPaths.isNotEmpty()) {
-                    notifyMediaScanner(*scannedPaths.toTypedArray())
-                }
                 if (restoredPaths.isNotEmpty() || items.isNotEmpty()) {
                     notifyChanged()
                 }
@@ -320,17 +354,36 @@ object TrashManager {
         if (source.renameTo(target)) {
             return
         }
-        if (source.isDirectory) {
-            if (!source.copyRecursively(target, overwrite = true)) {
-                throw IOException("Failed to copy directory to $target")
+        try {
+            if (source.isDirectory) {
+                copyDirectory(source, target)
+                if (!source.deleteRecursively()) {
+                    throw IOException("Failed to remove original directory $source")
+                }
+            } else {
+                source.copyTo(target, overwrite = true, bufferSize = COPY_BUFFER_SIZE)
+                if (!source.delete()) {
+                    throw IOException("Failed to remove original file $source")
+                }
             }
-            if (!source.deleteRecursively()) {
-                throw IOException("Failed to remove original directory $source")
-            }
-        } else {
-            source.copyTo(target, overwrite = true)
-            if (!source.delete()) {
-                throw IOException("Failed to remove original file $source")
+        } catch (e: IOException) {
+            target.deleteRecursively()
+            throw e
+        }
+    }
+
+    private fun copyDirectory(source: File, target: File) {
+        if (!target.exists() && !target.mkdirs()) {
+            throw IOException("Failed to create target directory: $target")
+        }
+        val children = source.listFiles()
+            ?: throw IOException("Failed to list source directory: $source")
+        for (child in children) {
+            val destChild = File(target, child.name)
+            if (child.isDirectory) {
+                copyDirectory(child, destChild)
+            } else {
+                child.copyTo(destChild, overwrite = true, bufferSize = COPY_BUFFER_SIZE)
             }
         }
     }
