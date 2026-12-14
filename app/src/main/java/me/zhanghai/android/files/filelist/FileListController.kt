@@ -368,6 +368,7 @@ class FileListController(
 
     fun installApk(file: FileItem) {
         val path = file.path
+        viewModel.setHighlightedPath(path)
         if (!path.isArchivePath) {
             activity.startActivitySafe(path.fileProviderUri.createInstallPackageIntent())
         } else {
@@ -386,6 +387,7 @@ class FileListController(
     private fun openFileWithIntent(file: FileItem, withChooser: Boolean) {
         val path = file.path
         val mimeType = file.mimeType
+        viewModel.setHighlightedPath(path)
         if (path.isArchivePath) {
             FileJobService.open(path, mimeType, withChooser, activity)
             return

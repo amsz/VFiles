@@ -48,6 +48,7 @@ import me.zhanghai.android.files.util.Stateful
 import me.zhanghai.android.files.util.StatefulLoader
 import me.zhanghai.android.files.util.Success
 import me.zhanghai.android.files.util.findCauseByClass
+import me.zhanghai.android.files.viewer.image.ImageViewerActivity
 import java.io.IOException
 
 // TODO: Use SavedStateHandle to save state.
@@ -86,6 +87,24 @@ class FileListViewModel : ViewModel() {
         trail.map { it?.currentPath }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val currentPath: Path
         get() = trail.value!!.currentPath
+
+    private val _highlightedPathFlow = MutableStateFlow<Path?>(null)
+    val highlightedPathFlow: StateFlow<Path?>
+        get() = _highlightedPathFlow
+
+    fun setHighlightedPath(path: Path?) {
+        _highlightedPathFlow.value = path
+    }
+
+    init {
+        viewModelScope.launch {
+            ImageViewerActivity.viewedPathFlow.collect { path ->
+                if (displayedFiles.any { it.path == path }) {
+                    _highlightedPathFlow.value = path
+                }
+            }
+        }
+    }
 
     private val _searchStateFlow = MutableStateFlow(SearchState(false, ""))
     val searchStateFlow: StateFlow<SearchState>

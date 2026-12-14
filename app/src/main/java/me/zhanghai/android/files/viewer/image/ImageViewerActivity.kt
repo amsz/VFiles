@@ -66,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil3.request.ImageRequest
 import java8.nio.file.Path
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
@@ -118,6 +120,14 @@ class ImageViewerActivity : AppActivity() {
             // All extra put here must be framework classes, or we may crash the resolver activity.
             intent.extraPathList = paths
             intent.putExtra(EXTRA_POSITION, position)
+        }
+
+        private val _viewedPathFlow = MutableSharedFlow<Path>(extraBufferCapacity = 1)
+        val viewedPathFlow: SharedFlow<Path>
+            get() = _viewedPathFlow
+
+        internal fun notifyViewedPath(path: Path) {
+            _viewedPathFlow.tryEmit(path)
         }
     }
 }
@@ -214,6 +224,9 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
             )
         }
         val currentPath = paths[pagerState.currentPage.coerceIn(paths.indices)]
+        LaunchedEffect(currentPath) {
+            ImageViewerActivity.notifyViewedPath(currentPath)
+        }
         val deleteCurrentImage: () -> Unit = {
             if (TrashManager.canTrash(currentPath)) {
                 val deletedIndex = paths.indexOf(currentPath).coerceAtLeast(0)

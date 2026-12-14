@@ -260,7 +260,7 @@ fun FileListScreen(controller: FileListController, viewModel: FileListViewModel)
     }
     val focusTarget = remember { FileFocusTarget() }
     var lastLoadedPath by remember { mutableStateOf(currentPath) }
-    var highlightedPath by remember { mutableStateOf<Path?>(null) }
+    val highlightedPath by viewModel.highlightedPathFlow.collectAsStateWithLifecycle()
     // It moves there in a newly opened folder, or back to the folder that was left in its parent.
     val isFileListLoaded = fileListStateful is Success
     LaunchedEffect(currentPath, isFileListLoaded) {
@@ -277,7 +277,7 @@ fun FileListScreen(controller: FileListController, viewModel: FileListViewModel)
             -1
         }
         if (leftPath != currentPath) {
-            highlightedPath = displayedFiles.getOrNull(leftFileIndex)?.path
+            viewModel.setHighlightedPath(displayedFiles.getOrNull(leftFileIndex)?.path)
         }
         if (!isKeyboardMode || drawerState.isOpen) {
             return@LaunchedEffect
