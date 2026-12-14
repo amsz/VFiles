@@ -71,6 +71,9 @@
     <string name="pref_default_value_archive_file_name_encoding">UTF-8</string>
     <string name="pref_key_open_apk_default_action">key_open_apk_default_action</string>
     <string name="pref_default_value_open_apk_default_action">2</string>
+    <string name="pref_key_video_quality">key_video_quality</string>
+    <!-- Index of VideoQuality.MEDIUM. -->
+    <string name="pref_default_value_video_quality">1</string>
     <string name="pref_key_show_pdf_thumbnail_pre_28">key_show_pdf_thumbnail_pre_28</string>
     <bool name="pref_default_value_show_pdf_thumbnail_pre_28">false</bool>
     <string name="pref_key_read_remote_files_for_thumbnail">key_read_remote_files_for_thumbnail</string>

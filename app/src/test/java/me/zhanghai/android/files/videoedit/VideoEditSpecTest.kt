@@ -1,0 +1,107 @@
+/*
+ * Copyright (c) 2026 VFiles Contributors
+ * All Rights Reserved.
+ */
+
+package me.zhanghai.android.files.videoedit
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VideoEditSpecTest {
+
+    @Test
+    fun videoQualityBitrateOrderingAndBounds() {
+        val high = VideoQuality.HIGH.resolveTargetVideoBitrateBps(1920, 1080, 30f, 12_000_000)
+        val medium = VideoQuality.MEDIUM.resolveTargetVideoBitrateBps(1920, 1080, 30f, 12_000_000)
+        val low = VideoQuality.LOW.resolveTargetVideoBitrateBps(1920, 1080, 30f, 12_000_000)
+
+        assertTrue("Expected HIGH ($high) > MEDIUM ($medium)", high > medium)
+        assertTrue("Expected MEDIUM ($medium) > LOW ($low)", medium > low)
+        assertTrue("LOW should stay above floor", low >= 300_000)
+        assertTrue("HIGH should not vastly exceed source", high <= 15_000_000)
+    }
+
+    @Test
+    fun videoQualityCapsLowBitrateSource() {
+        val medium = VideoQuality.MEDIUM.resolveTargetVideoBitrateBps(1920, 1080, 30f, 1_500_000)
+        assertTrue("MEDIUM should compress 1.5 Mbps source ($medium)", medium <= 1_100_000)
+    }
+
+    @Test
+    fun cropRectConvertsToMedia3NdcCorrectly() {
+        // Full frame -> [-1, 1] x [-1, 1]
+        val full = VideoCropRect(0f, 0f, 1f, 1f).toMedia3Ndc()
+        assertEquals(-1f, full.left, 1e-4f)
+        assertEquals(1f, full.right, 1e-4f)
+        assertEquals(-1f, full.bottom, 1e-4f)
+        assertEquals(1f, full.top, 1e-4f)
+
+        // Top-left quadrant: x=[0, 0.5], y_visual=[0, 0.5] -> NDC left=-1, right=0, bottom=0, top=1
+        val topLeft = VideoCropRect(0f, 0f, 0.5f, 0.5f).toMedia3Ndc()
+        assertEquals(-1f, topLeft.left, 1e-4f)
+        assertEquals(0f, topLeft.right, 1e-4f)
+        assertEquals(0f, topLeft.bottom, 1e-4f)
+        assertEquals(1f, topLeft.top, 1e-4f)
+
+        // Bottom-right quadrant: x=[0.5, 1], y_visual=[0.5, 1] -> NDC left=0, right=1, bottom=-1, top=0
+        val bottomRight = VideoCropRect(0.5f, 0.5f, 1f, 1f).toMedia3Ndc()
+        assertEquals(0f, bottomRight.left, 1e-4f)
+        assertEquals(1f, bottomRight.right, 1e-4f)
+        assertEquals(-1f, bottomRight.bottom, 1e-4f)
+        assertEquals(0f, bottomRight.top, 1e-4f)
+    }
+
+    @Test
+    fun rotateFlipSpecTransformSemantics() {
+        val identity = VideoRotateFlipSpec()
+        assertTrue(identity.isIdentity)
+        assertFalse(identity.isPureRotation)
+
+        val cw90 = identity.rotatedClockwise()
+        assertEquals(90, cw90.normalizedRotationDegrees)
+        assertEquals(270f, cw90.media3RotationDegrees, 1e-4f)
+        assertTrue(cw90.isPureRotation)
+
+        // Screen-horizontal flip after 90° CW rotation toggles source-vertical flip.
+        val cw90FlipH = cw90.flippedScreenHorizontal()
+        assertFalse(cw90FlipH.isPureRotation)
+        assertFalse(cw90FlipH.flipHorizontal)
+        assertTrue(cw90FlipH.flipVertical)
+
+        // Screen-horizontal flip at 0° toggles source-horizontal flip.
+        val flipH = identity.flippedScreenHorizontal()
+        assertTrue(flipH.flipHorizontal)
+        assertFalse(flipH.flipVertical)
+    }
+
+    @Test
+    fun geometryAlignsToEvenDimensionsAndResolvesCollisions() {
+        assertEquals(1080, VideoEditGeometry.toEvenDimension(1081))
+        assertEquals(16, VideoEditGeometry.toEvenDimension(7))
+
+        val (w, h) = VideoEditGeometry.computeCroppedEvenSize(
+            displayWidth = 1920,
+            displayHeight = 1080,
+            crop = VideoCropRect(0.1f, 0.1f, 0.65f, 0.73f)
+        )
+        assertEquals(0, w % 2)
+        assertEquals(0, h % 2)
+        assertTrue(w >= 16 && h >= 16)
+
+        val existing = setOf("clip_trimmed.mp4", "clip_trimmed (1).mp4")
+        val resolved = VideoEditGeometry.resolveOutputFileName("clip.mkv", "trimmed") { it in existing }
+        assertEquals("clip_trimmed (2).mp4", resolved)
+    }
+
+    @Test
+    fun videoFormatDetectorMatchesCommonExtensions() {
+        assertTrue(VideoFormatDetector.isEditableVideoFileName("sample.mp4"))
+        assertTrue(VideoFormatDetector.isEditableVideoFileName("MOVIE.MKV"))
+        assertTrue(VideoFormatDetector.isEditableVideoFileName("clip.webm"))
+        assertFalse(VideoFormatDetector.isEditableVideoFileName("photo.jpg"))
+        assertFalse(VideoFormatDetector.isEditableVideoFileName("README"))
+    }
+}

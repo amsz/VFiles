@@ -1,0 +1,1184 @@
+/*
+ * Copyright (c) 2026 VFiles Contributors
+ * All Rights Reserved.
+ */
+
+package me.zhanghai.android.files.videoedit
+
+import android.graphics.Bitmap
+import androidx.annotation.DrawableRes
+import androidx.annotation.OptIn
+import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.ui.compose.ContentFrame
+import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
+import java8.nio.file.Path
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import me.zhanghai.android.files.R
+import me.zhanghai.android.files.file.fileProviderUri
+import me.zhanghai.android.files.settings.Settings
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.min
+
+private enum class VideoEditTab(
+    @param:StringRes val labelRes: Int,
+    @param:DrawableRes val iconRes: Int
+) {
+    TRIM(R.string.video_edit_tab_trim, R.drawable.cut_icon_control_normal_24dp),
+    ROTATE_FLIP(R.string.video_edit_tab_rotate_flip, R.drawable.rotate_right_icon_24dp),
+    CROP(R.string.video_edit_tab_crop, R.drawable.crop_icon_24dp)
+}
+
+private enum class CropAspectPreset(val label: String, val ratio: Float?) {
+    FREE("Free", null),
+    SQUARE("1:1", 1f),
+    LANDSCAPE_16_9("16:9", 16f / 9f),
+    PORTRAIT_9_16("9:16", 9f / 16f),
+    RATIO_4_3("4:3", 4f / 3f),
+    RATIO_3_4("3:4", 3f / 4f)
+}
+
+private enum class CropDragMode {
+    NONE, MOVE, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, LEFT, RIGHT, TOP, BOTTOM
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+fun VideoEditorScreen(
+    sourcePath: Path,
+    onExport: (VideoEditRequest) -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val uri = remember(sourcePath) { sourcePath.fileProviderUri }
+    val fileName = remember(sourcePath) { sourcePath.fileName?.toString().orEmpty() }
+
+    var selectedTab by remember { mutableStateOf(VideoEditTab.TRIM) }
+    var metadata by remember { mutableStateOf<VideoMetadata?>(null) }
+    var filmstrip by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+
+    // Trim state
+    var trimStartMs by remember { mutableLongStateOf(0L) }
+    var trimEndMs by remember { mutableLongStateOf(0L) }
+    var quickTrim by remember { mutableStateOf(true) }
+    var isScrubbingTrim by remember { mutableStateOf(false) }
+    var lastMovedTrimEnd by remember { mutableStateOf(false) }
+    var lastScrubSeekRealtimeMs by remember { mutableLongStateOf(0L) }
+
+    // Rotate & Flip state
+    var rotateFlip by remember { mutableStateOf(VideoRotateFlipSpec()) }
+
+    // Crop state
+    var cropRect by remember { mutableStateOf(VideoCropRect()) }
+    var cropPreset by remember { mutableStateOf(CropAspectPreset.FREE) }
+
+    // Shared output quality (initialized from Settings.VIDEO_QUALITY)
+    var quality by remember { mutableStateOf(Settings.VIDEO_QUALITY.value) }
+
+    // Player & playback position
+    val player = remember(context, uri) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(uri))
+            repeatMode = Player.REPEAT_MODE_ONE
+            prepare()
+            playWhenReady = false
+        }
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+    LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }
+
+    var isPlaying by remember { mutableStateOf(false) }
+    var currentPositionMs by remember { mutableLongStateOf(0L) }
+
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY && trimEndMs <= 0L) {
+                    val d = player.duration
+                    if (d > 0L) {
+                        trimStartMs = 0L
+                        trimEndMs = d
+                    }
+                }
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+
+    LaunchedEffect(uri) {
+        val meta = withContext(Dispatchers.IO) {
+            runCatching { VideoMediaInspector.inspect(context, uri) }.getOrNull()
+        }
+        metadata = meta
+        if (meta != null && meta.durationMs > 0L) {
+            trimStartMs = 0L
+            trimEndMs = meta.durationMs
+        }
+        val thumbs = withContext(Dispatchers.IO) {
+            VideoMediaInspector.extractFilmstripThumbnails(context, uri, count = 8)
+        }
+        filmstrip = thumbs
+    }
+
+    // Keep playhead updated and loop inside [trimStartMs, trimEndMs] only while actively playing.
+    LaunchedEffect(player, selectedTab, trimStartMs, trimEndMs, isScrubbingTrim) {
+        while (true) {
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            currentPositionMs = pos
+            if (selectedTab == VideoEditTab.TRIM && !isScrubbingTrim && player.isPlaying && trimEndMs > trimStartMs) {
+                if (pos >= trimEndMs || pos < trimStartMs - 100L) {
+                    player.seekTo(trimStartMs)
+                }
+            }
+            delay(80L)
+        }
+    }
+
+    val durationMs = metadata?.durationMs ?: player.duration.coerceAtLeast(0L)
+    val canExport = when (selectedTab) {
+        VideoEditTab.TRIM -> durationMs > 0L && (trimEndMs - trimStartMs) >= 100L
+        VideoEditTab.ROTATE_FLIP -> !rotateFlip.isIdentity
+        VideoEditTab.CROP -> !cropRect.isFullFrame
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = fileName.ifEmpty { stringResource(R.string.video_edit_title) },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onClose) {
+                        Icon(
+                            painter = painterResource(R.drawable.close_icon_white_24dp),
+                            contentDescription = stringResource(android.R.string.cancel)
+                        )
+                    }
+                },
+                actions = {
+                    Button(
+                        onClick = {
+                            val request: VideoEditRequest = when (selectedTab) {
+                                VideoEditTab.TRIM -> VideoEditRequest.Trim(
+                                    source = sourcePath,
+                                    startMs = trimStartMs,
+                                    endMs = trimEndMs,
+                                    quickMode = quickTrim,
+                                    quality = quality
+                                )
+                                VideoEditTab.ROTATE_FLIP -> VideoEditRequest.RotateFlip(
+                                    source = sourcePath,
+                                    spec = rotateFlip,
+                                    quality = quality
+                                )
+                                VideoEditTab.CROP -> VideoEditRequest.Crop(
+                                    source = sourcePath,
+                                    cropRect = cropRect.normalized(),
+                                    quality = quality
+                                )
+                            }
+                            onExport(request)
+                        },
+                        enabled = canExport,
+                        modifier = Modifier.padding(end = 12.dp)
+                    ) {
+                        Text(stringResource(R.string.video_edit_action_export))
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                VideoEditTab.entries.forEach { tab ->
+                    NavigationBarItem(
+                        selected = selectedTab == tab,
+                        onClick = { selectedTab = tab },
+                        icon = {
+                            Icon(
+                                painter = painterResource(tab.iconRes),
+                                contentDescription = stringResource(tab.labelRes)
+                            )
+                        },
+                        label = { Text(stringResource(tab.labelRes)) }
+                    )
+                }
+            }
+        }
+    ) { contentPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(contentPadding)
+        ) {
+            // Video preview stage
+            VideoPreviewStage(
+                player = player,
+                metadata = metadata,
+                selectedTab = selectedTab,
+                rotateFlip = rotateFlip,
+                cropRect = cropRect,
+                cropPreset = cropPreset,
+                isPlaying = isPlaying,
+                isScrubbing = isScrubbingTrim,
+                onCropRectChange = { cropRect = it },
+                onTogglePlay = {
+                    if (player.isPlaying) {
+                        player.pause()
+                    } else {
+                        if (selectedTab == VideoEditTab.TRIM &&
+                            (player.currentPosition < trimStartMs || player.currentPosition >= trimEndMs - 100L)
+                        ) {
+                            player.seekTo(trimStartMs)
+                        }
+                        player.play()
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+
+            // Active tool control panel
+            Surface(
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    when (selectedTab) {
+                        VideoEditTab.TRIM -> TrimControlPanel(
+                            durationMs = durationMs,
+                            currentPositionMs = currentPositionMs,
+                            startMs = trimStartMs,
+                            endMs = trimEndMs,
+                            filmstrip = filmstrip,
+                            quickMode = quickTrim,
+                            quality = quality,
+                            onRangeChange = { newStart, newEnd, movedEnd ->
+                                isScrubbingTrim = true
+                                lastMovedTrimEnd = movedEnd
+                                trimStartMs = newStart
+                                trimEndMs = newEnd
+                                if (player.playWhenReady) {
+                                    player.pause()
+                                }
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                if (now - lastScrubSeekRealtimeMs >= 60L) {
+                                    lastScrubSeekRealtimeMs = now
+                                    player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                                    val seekTarget = if (movedEnd) newEnd else newStart
+                                    player.seekTo(seekTarget)
+                                }
+                            },
+                            onRangeChangeFinished = {
+                                isScrubbingTrim = false
+                                player.pause()
+                                player.setSeekParameters(SeekParameters.EXACT)
+                                val seekTarget = if (lastMovedTrimEnd) trimEndMs else trimStartMs
+                                player.seekTo(seekTarget)
+                            },
+                            onNudgeRange = { newStart, newEnd, movedEnd ->
+                                isScrubbingTrim = false
+                                lastMovedTrimEnd = movedEnd
+                                trimStartMs = newStart
+                                trimEndMs = newEnd
+                                player.pause()
+                                player.setSeekParameters(SeekParameters.EXACT)
+                                val seekTarget = if (movedEnd) newEnd else newStart
+                                player.seekTo(seekTarget)
+                            },
+                            onQuickModeChange = { quickTrim = it },
+                            onQualityChange = { quality = it }
+                        )
+
+                        VideoEditTab.ROTATE_FLIP -> RotateFlipControlPanel(
+                            spec = rotateFlip,
+                            quality = quality,
+                            onSpecChange = { rotateFlip = it },
+                            onQualityChange = { quality = it }
+                        )
+
+                        VideoEditTab.CROP -> CropControlPanel(
+                            metadata = metadata,
+                            cropRect = cropRect,
+                            selectedPreset = cropPreset,
+                            quality = quality,
+                            onPresetSelect = { preset ->
+                                cropPreset = preset
+                                val ratio = preset.ratio
+                                val meta = metadata
+                                if (ratio != null && meta != null && meta.displayWidth > 0 && meta.displayHeight > 0) {
+                                    cropRect = fitCenteredAspectCrop(
+                                        videoWidth = meta.displayWidth.toFloat(),
+                                        videoHeight = meta.displayHeight.toFloat(),
+                                        targetAspect = ratio
+                                    )
+                                }
+                            },
+                            onReset = {
+                                cropPreset = CropAspectPreset.FREE
+                                cropRect = VideoCropRect()
+                            },
+                            onQualityChange = { quality = it }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun VideoPreviewStage(
+    player: ExoPlayer,
+    metadata: VideoMetadata?,
+    selectedTab: VideoEditTab,
+    rotateFlip: VideoRotateFlipSpec,
+    cropRect: VideoCropRect,
+    cropPreset: CropAspectPreset,
+    isPlaying: Boolean,
+    isScrubbing: Boolean,
+    onCropRectChange: (VideoCropRect) -> Unit,
+    onTogglePlay: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    val videoAspect = remember(metadata) {
+        if (metadata != null && metadata.displayWidth > 0 && metadata.displayHeight > 0) {
+            metadata.displayWidth.toFloat() / metadata.displayHeight.toFloat()
+        } else {
+            16f / 9f
+        }
+    }
+    val fittedRect = remember(boxSize, videoAspect) {
+        computeFittedRect(boxSize, videoAspect)
+    }
+
+    // Extra scale-down when previewing 90°/270° rotation so the rotated frame fits inside Box.
+    val rotationFitScale = remember(selectedTab, rotateFlip, boxSize, fittedRect) {
+        if (selectedTab == VideoEditTab.ROTATE_FLIP &&
+            (rotateFlip.normalizedRotationDegrees == 90 || rotateFlip.normalizedRotationDegrees == 270) &&
+            fittedRect.width > 1f && fittedRect.height > 1f && boxSize.width > 0 && boxSize.height > 0
+        ) {
+            min(boxSize.width / fittedRect.height, boxSize.height / fittedRect.width).coerceAtMost(1f)
+        } else {
+            1f
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .background(Color.Black)
+            .onSizeChanged { boxSize = it }
+            .then(
+                if (selectedTab != VideoEditTab.CROP) {
+                    Modifier.clickable(onClick = onTogglePlay)
+                } else {
+                    Modifier
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        ContentFrame(
+            player = player,
+            surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    if (selectedTab == VideoEditTab.ROTATE_FLIP) {
+                        scaleX = rotateFlip.scaleX * rotationFitScale
+                        scaleY = rotateFlip.scaleY * rotationFitScale
+                        rotationZ = rotateFlip.normalizedRotationDegrees.toFloat()
+                    }
+                }
+        )
+
+        if (selectedTab == VideoEditTab.CROP && fittedRect.width > 1f && fittedRect.height > 1f) {
+            CropOverlay(
+                fittedRect = fittedRect,
+                cropRect = cropRect,
+                lockedAspectRatio = cropPreset.ratio,
+                onCropRectChange = onCropRectChange,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // Play / Pause pill button (hidden while scrubbing so it never flickers)
+        val buttonAlignment = if (selectedTab == VideoEditTab.CROP) {
+            Alignment.BottomEnd
+        } else {
+            Alignment.Center
+        }
+        if (!isScrubbing && (!isPlaying || selectedTab == VideoEditTab.CROP)) {
+            IconButton(
+                onClick = onTogglePlay,
+                modifier = Modifier
+                    .align(buttonAlignment)
+                    .padding(12.dp)
+                    .size(if (selectedTab == VideoEditTab.CROP) 44.dp else 56.dp)
+                    .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+            ) {
+                Icon(
+                    painter = painterResource(
+                        if (isPlaying) R.drawable.pause_icon_white_24dp else R.drawable.play_icon_white_24dp
+                    ),
+                    contentDescription = stringResource(
+                        if (isPlaying) R.string.pause else R.string.play
+                    ),
+                    tint = Color.White,
+                    modifier = Modifier.size(if (selectedTab == VideoEditTab.CROP) 24.dp else 32.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrimControlPanel(
+    durationMs: Long,
+    currentPositionMs: Long,
+    startMs: Long,
+    endMs: Long,
+    filmstrip: List<Bitmap>,
+    quickMode: Boolean,
+    quality: VideoQuality,
+    onRangeChange: (Long, Long, Boolean) -> Unit,
+    onRangeChangeFinished: () -> Unit,
+    onNudgeRange: (Long, Long, Boolean) -> Unit,
+    onQuickModeChange: (Boolean) -> Unit,
+    onQualityChange: (VideoQuality) -> Unit
+) {
+    if (durationMs <= 0L) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 16.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.video_edit_loading_metadata))
+        }
+        return
+    }
+
+    // Time labels
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = stringResource(
+                R.string.video_trim_start_format,
+                VideoEditGeometry.formatDurationMs(startMs)
+            ),
+            style = MaterialTheme.typography.labelMedium
+        )
+        Text(
+            text = stringResource(
+                R.string.video_trim_duration_format,
+                VideoEditGeometry.formatDurationMs((endMs - startMs).coerceAtLeast(0L))
+            ),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = stringResource(
+                R.string.video_trim_end_format,
+                VideoEditGeometry.formatDurationMs(endMs)
+            ),
+            style = MaterialTheme.typography.labelMedium
+        )
+    }
+
+    // Filmstrip preview bar with highlighted range and playhead
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.Black)
+    ) {
+        if (filmstrip.isNotEmpty()) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                filmstrip.forEach { bitmap ->
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                }
+            }
+        }
+        val primaryColor = MaterialTheme.colorScheme.primary
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val startFrac = (startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            val endFrac = (endMs.toFloat() / durationMs.toFloat()).coerceIn(startFrac, 1f)
+            val posFrac = (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+
+            val startX = size.width * startFrac
+            val endX = size.width * endFrac
+            val scrim = Color.Black.copy(alpha = 0.6f)
+            if (startX > 0f) {
+                drawRect(scrim, Offset.Zero, Size(startX, size.height))
+            }
+            if (endX < size.width) {
+                drawRect(scrim, Offset(endX, 0f), Size(size.width - endX, size.height))
+            }
+            drawRect(
+                color = primaryColor,
+                topLeft = Offset(startX, 0f),
+                size = Size((endX - startX).coerceAtLeast(2f), size.height),
+                style = Stroke(width = 3.dp.toPx())
+            )
+            val playX = size.width * posFrac
+            drawLine(
+                color = Color.White,
+                start = Offset(playX, 0f),
+                end = Offset(playX, size.height),
+                strokeWidth = 2.dp.toPx()
+            )
+        }
+    }
+
+    // Dual-handle range slider
+    val minGapMs = min(500L, durationMs / 10L).coerceAtLeast(100L)
+    RangeSlider(
+        value = startMs.toFloat()..endMs.toFloat(),
+        onValueChange = { range ->
+            var s = range.start.toLong().coerceIn(0L, durationMs)
+            var e = range.endInclusive.toLong().coerceIn(0L, durationMs)
+            val movedEnd = abs(e - endMs) > abs(s - startMs)
+            if (e - s < minGapMs) {
+                if (!movedEnd) {
+                    s = (e - minGapMs).coerceAtLeast(0L)
+                } else {
+                    e = (s + minGapMs).coerceAtMost(durationMs)
+                }
+            }
+            onRangeChange(s, e, movedEnd)
+        },
+        onValueChangeFinished = onRangeChangeFinished,
+        valueRange = 0f..durationMs.toFloat(),
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    // Left (start) and right (end) ±1s connected button groups
+    val nudgeStepMs = 1000L
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TrimNudgeButtonGroup(
+            backEnabled = startMs > 0L,
+            forwardEnabled = startMs < endMs - minGapMs,
+            onBack = {
+                val newStart = (startMs - nudgeStepMs).coerceAtLeast(0L)
+                onNudgeRange(newStart, endMs, false)
+            },
+            onForward = {
+                val newStart = (startMs + nudgeStepMs).coerceAtMost(endMs - minGapMs)
+                onNudgeRange(newStart, endMs, false)
+            }
+        )
+        TrimNudgeButtonGroup(
+            backEnabled = endMs > startMs + minGapMs,
+            forwardEnabled = endMs < durationMs,
+            onBack = {
+                val newEnd = (endMs - nudgeStepMs).coerceAtLeast(startMs + minGapMs)
+                onNudgeRange(startMs, newEnd, true)
+            },
+            onForward = {
+                val newEnd = (endMs + nudgeStepMs).coerceAtMost(durationMs)
+                onNudgeRange(startMs, newEnd, true)
+            }
+        )
+    }
+
+    // Quick Trim vs Slow Trim switcher
+    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+        SegmentedButton(
+            selected = quickMode,
+            onClick = { onQuickModeChange(true) },
+            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+            label = { Text(stringResource(R.string.video_trim_mode_quick)) }
+        )
+        SegmentedButton(
+            selected = !quickMode,
+            onClick = { onQuickModeChange(false) },
+            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+            label = { Text(stringResource(R.string.video_trim_mode_slow)) }
+        )
+    }
+
+    if (quickMode) {
+        Text(
+            text = stringResource(R.string.video_trim_mode_quick_summary),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    } else {
+        VideoQualitySelectorRow(
+            quality = quality,
+            onQualityChange = onQualityChange
+        )
+    }
+}
+
+@Composable
+private fun TrimNudgeButtonGroup(
+    backEnabled: Boolean,
+    forwardEnabled: Boolean,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant
+    Surface(
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, outlineColor),
+        color = Color.Transparent,
+        modifier = modifier.height(34.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clickable(enabled = backEnabled, onClick = onBack)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.video_trim_nudge_back_1s),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (backEnabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    }
+                )
+            }
+            VerticalDivider(
+                thickness = 1.dp,
+                color = outlineColor,
+                modifier = Modifier.fillMaxHeight()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clickable(enabled = forwardEnabled, onClick = onForward)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.video_trim_nudge_forward_1s),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (forwardEnabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RotateFlipControlPanel(
+    spec: VideoRotateFlipSpec,
+    quality: VideoQuality,
+    onSpecChange: (VideoRotateFlipSpec) -> Unit,
+    onQualityChange: (VideoQuality) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        FilledTonalButton(
+            onClick = { onSpecChange(spec.rotatedCounterClockwise()) },
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.rotate_left_icon_24dp),
+                contentDescription = stringResource(R.string.video_rotate_left),
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(stringResource(R.string.video_rotate_left_short), maxLines = 1)
+        }
+        FilledTonalButton(
+            onClick = { onSpecChange(spec.rotatedClockwise()) },
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.rotate_right_icon_24dp),
+                contentDescription = stringResource(R.string.video_rotate_right),
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(stringResource(R.string.video_rotate_right_short), maxLines = 1)
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedButton(
+            onClick = { onSpecChange(spec.flippedScreenHorizontal()) },
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.flip_horizontal_icon_24dp),
+                contentDescription = stringResource(R.string.video_flip_horizontal),
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(stringResource(R.string.video_flip_horizontal), maxLines = 1)
+        }
+        OutlinedButton(
+            onClick = { onSpecChange(spec.flippedScreenVertical()) },
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.flip_vertical_icon_24dp),
+                contentDescription = stringResource(R.string.video_flip_vertical),
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(stringResource(R.string.video_flip_vertical), maxLines = 1)
+        }
+        if (!spec.isIdentity) {
+            TextButton(onClick = { onSpecChange(VideoRotateFlipSpec()) }) {
+                Text(stringResource(R.string.reset))
+            }
+        }
+    }
+
+    if (spec.isPureRotation || spec.isIdentity) {
+        Text(
+            text = stringResource(R.string.video_rotate_lossless_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    } else {
+        VideoQualitySelectorRow(
+            quality = quality,
+            onQualityChange = onQualityChange
+        )
+    }
+}
+
+@Composable
+private fun CropControlPanel(
+    metadata: VideoMetadata?,
+    cropRect: VideoCropRect,
+    selectedPreset: CropAspectPreset,
+    quality: VideoQuality,
+    onPresetSelect: (CropAspectPreset) -> Unit,
+    onReset: () -> Unit,
+    onQualityChange: (VideoQuality) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val outputLabel = if (metadata != null && metadata.displayWidth > 0 && metadata.displayHeight > 0) {
+            val (w, h) = VideoEditGeometry.computeCroppedEvenSize(
+                metadata.displayWidth,
+                metadata.displayHeight,
+                cropRect
+            )
+            stringResource(R.string.video_crop_output_size_format, w, h)
+        } else {
+            stringResource(R.string.video_edit_tab_crop)
+        }
+        Text(
+            text = outputLabel,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        if (!cropRect.isFullFrame) {
+            TextButton(onClick = onReset) {
+                Text(stringResource(R.string.reset))
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        CropAspectPreset.entries.forEach { preset ->
+            FilterChip(
+                selected = selectedPreset == preset,
+                onClick = { onPresetSelect(preset) },
+                label = {
+                    Text(
+                        if (preset == CropAspectPreset.FREE) {
+                            stringResource(R.string.video_crop_aspect_free)
+                        } else {
+                            preset.label
+                        }
+                    )
+                }
+            )
+        }
+    }
+
+    VideoQualitySelectorRow(
+        quality = quality,
+        onQualityChange = onQualityChange
+    )
+}
+
+@Composable
+private fun CropOverlay(
+    fittedRect: Rect,
+    cropRect: VideoCropRect,
+    lockedAspectRatio: Float?,
+    onCropRectChange: (VideoCropRect) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val latestCrop by rememberUpdatedState(cropRect)
+    val latestFitted by rememberUpdatedState(fittedRect)
+    val latestAspect by rememberUpdatedState(lockedAspectRatio)
+    val latestOnChange by rememberUpdatedState(onCropRectChange)
+    val handleTouchRadiusPx = with(LocalDensity.current) { 28.dp.toPx() }
+
+    Canvas(
+        modifier = modifier.pointerInput(Unit) {
+            var dragMode = CropDragMode.NONE
+            detectDragGestures(
+                onDragStart = { pos ->
+                    val r = toPixelRect(latestFitted, latestCrop)
+                    dragMode = hitTestCropHandle(pos, r, handleTouchRadiusPx)
+                },
+                onDragEnd = { dragMode = CropDragMode.NONE },
+                onDragCancel = { dragMode = CropDragMode.NONE },
+                onDrag = { change, dragAmount ->
+                    if (dragMode == CropDragMode.NONE) return@detectDragGestures
+                    change.consume()
+                    val fit = latestFitted
+                    if (fit.width <= 1f || fit.height <= 1f) return@detectDragGestures
+                    val dx = dragAmount.x / fit.width
+                    val dy = dragAmount.y / fit.height
+                    val updated = applyCropDrag(
+                        rect = latestCrop,
+                        mode = dragMode,
+                        dx = dx,
+                        dy = dy,
+                        videoAspect = fit.width / fit.height,
+                        lockedAspect = latestAspect
+                    )
+                    latestOnChange(updated)
+                }
+            )
+        }
+    ) {
+        val r = toPixelRect(fittedRect, cropRect)
+        val scrim = Color.Black.copy(alpha = 0.58f)
+
+        // Dim outside areas within the fitted video frame
+        drawRect(scrim, Offset(fittedRect.left, fittedRect.top), Size(fittedRect.width, (r.top - fittedRect.top).coerceAtLeast(0f)))
+        drawRect(scrim, Offset(fittedRect.left, r.bottom), Size(fittedRect.width, (fittedRect.bottom - r.bottom).coerceAtLeast(0f)))
+        drawRect(scrim, Offset(fittedRect.left, r.top), Size((r.left - fittedRect.left).coerceAtLeast(0f), r.height))
+        drawRect(scrim, Offset(r.right, r.top), Size((fittedRect.right - r.right).coerceAtLeast(0f), r.height))
+
+        // Rule-of-thirds grid
+        val gridColor = Color.White.copy(alpha = 0.45f)
+        val gridStroke = 1.dp.toPx()
+        for (i in 1..2) {
+            val gx = r.left + r.width * i / 3f
+            val gy = r.top + r.height * i / 3f
+            drawLine(gridColor, Offset(gx, r.top), Offset(gx, r.bottom), gridStroke)
+            drawLine(gridColor, Offset(r.left, gy), Offset(r.right, gy), gridStroke)
+        }
+
+        // Border
+        drawRect(
+            color = Color.White,
+            topLeft = Offset(r.left, r.top),
+            size = Size(r.width, r.height),
+            style = Stroke(width = 2.dp.toPx())
+        )
+
+        // Corner L-brackets
+        val cornerLen = min(22.dp.toPx(), min(r.width, r.height) / 3f)
+        val cornerStroke = 4.dp.toPx()
+        // Top-left
+        drawLine(Color.White, Offset(r.left, r.top), Offset(r.left + cornerLen, r.top), cornerStroke)
+        drawLine(Color.White, Offset(r.left, r.top), Offset(r.left, r.top + cornerLen), cornerStroke)
+        // Top-right
+        drawLine(Color.White, Offset(r.right, r.top), Offset(r.right - cornerLen, r.top), cornerStroke)
+        drawLine(Color.White, Offset(r.right, r.top), Offset(r.right, r.top + cornerLen), cornerStroke)
+        // Bottom-left
+        drawLine(Color.White, Offset(r.left, r.bottom), Offset(r.left + cornerLen, r.bottom), cornerStroke)
+        drawLine(Color.White, Offset(r.left, r.bottom), Offset(r.left, r.bottom - cornerLen), cornerStroke)
+        // Bottom-right
+        drawLine(Color.White, Offset(r.right, r.bottom), Offset(r.right - cornerLen, r.bottom), cornerStroke)
+        drawLine(Color.White, Offset(r.right, r.bottom), Offset(r.right, r.bottom - cornerLen), cornerStroke)
+    }
+}
+
+private fun computeFittedRect(container: IntSize, aspectRatio: Float): Rect {
+    if (container.width <= 0 || container.height <= 0 || aspectRatio <= 0f) return Rect.Zero
+    val cw = container.width.toFloat()
+    val ch = container.height.toFloat()
+    val containerAspect = cw / ch
+    return if (containerAspect > aspectRatio) {
+        val h = ch
+        val w = h * aspectRatio
+        val left = (cw - w) / 2f
+        Rect(left, 0f, left + w, h)
+    } else {
+        val w = cw
+        val h = w / aspectRatio
+        val top = (ch - h) / 2f
+        Rect(0f, top, w, top + h)
+    }
+}
+
+private fun toPixelRect(fitted: Rect, norm: VideoCropRect): Rect =
+    Rect(
+        left = fitted.left + norm.left * fitted.width,
+        top = fitted.top + norm.top * fitted.height,
+        right = fitted.left + norm.right * fitted.width,
+        bottom = fitted.top + norm.bottom * fitted.height
+    )
+
+private fun hitTestCropHandle(pos: Offset, rect: Rect, radius: Float): CropDragMode {
+    fun near(x: Float, y: Float) = hypot(pos.x - x, pos.y - y) <= radius
+    if (near(rect.left, rect.top)) return CropDragMode.TOP_LEFT
+    if (near(rect.right, rect.top)) return CropDragMode.TOP_RIGHT
+    if (near(rect.left, rect.bottom)) return CropDragMode.BOTTOM_LEFT
+    if (near(rect.right, rect.bottom)) return CropDragMode.BOTTOM_RIGHT
+
+    val inY = pos.y in (rect.top - radius)..(rect.bottom + radius)
+    val inX = pos.x in (rect.left - radius)..(rect.right + radius)
+    if (inY && abs(pos.x - rect.left) <= radius) return CropDragMode.LEFT
+    if (inY && abs(pos.x - rect.right) <= radius) return CropDragMode.RIGHT
+    if (inX && abs(pos.y - rect.top) <= radius) return CropDragMode.TOP
+    if (inX && abs(pos.y - rect.bottom) <= radius) return CropDragMode.BOTTOM
+
+    if (pos.x in rect.left..rect.right && pos.y in rect.top..rect.bottom) {
+        return CropDragMode.MOVE
+    }
+    return CropDragMode.NONE
+}
+
+private fun applyCropDrag(
+    rect: VideoCropRect,
+    mode: CropDragMode,
+    dx: Float,
+    dy: Float,
+    videoAspect: Float,
+    lockedAspect: Float?
+): VideoCropRect {
+    val minFrac = 0.10f
+    var l = rect.left
+    var t = rect.top
+    var r = rect.right
+    var b = rect.bottom
+
+    if (mode == CropDragMode.MOVE) {
+        val w = r - l
+        val h = b - t
+        val newL = (l + dx).coerceIn(0f, 1f - w)
+        val newT = (t + dy).coerceIn(0f, 1f - h)
+        return VideoCropRect(newL, newT, newL + w, newT + h)
+    }
+
+    when (mode) {
+        CropDragMode.TOP_LEFT -> {
+            l = (l + dx).coerceIn(0f, r - minFrac)
+            t = (t + dy).coerceIn(0f, b - minFrac)
+        }
+        CropDragMode.TOP_RIGHT -> {
+            r = (r + dx).coerceIn(l + minFrac, 1f)
+            t = (t + dy).coerceIn(0f, b - minFrac)
+        }
+        CropDragMode.BOTTOM_LEFT -> {
+            l = (l + dx).coerceIn(0f, r - minFrac)
+            b = (b + dy).coerceIn(t + minFrac, 1f)
+        }
+        CropDragMode.BOTTOM_RIGHT -> {
+            r = (r + dx).coerceIn(l + minFrac, 1f)
+            b = (b + dy).coerceIn(t + minFrac, 1f)
+        }
+        CropDragMode.LEFT -> l = (l + dx).coerceIn(0f, r - minFrac)
+        CropDragMode.RIGHT -> r = (r + dx).coerceIn(l + minFrac, 1f)
+        CropDragMode.TOP -> t = (t + dy).coerceIn(0f, b - minFrac)
+        CropDragMode.BOTTOM -> b = (b + dy).coerceIn(t + minFrac, 1f)
+        else -> Unit
+    }
+
+    if (lockedAspect != null && lockedAspect > 0f && videoAspect > 0f) {
+        // Normalize widthFraction / heightFraction = lockedAspect / videoAspect
+        val normRatio = lockedAspect / videoAspect
+        var w = r - l
+        var h = w / normRatio
+        if (mode == CropDragMode.TOP || mode == CropDragMode.BOTTOM) {
+            h = b - t
+            w = h * normRatio
+        }
+        if (w > 1f) {
+            w = 1f
+            h = w / normRatio
+        }
+        if (h > 1f) {
+            h = 1f
+            w = h * normRatio
+        }
+        if (w < minFrac || h < minFrac) return rect
+
+        when (mode) {
+            CropDragMode.TOP_LEFT -> {
+                l = (r - w).coerceAtLeast(0f)
+                t = (b - h).coerceAtLeast(0f)
+                r = l + w
+                b = t + h
+            }
+            CropDragMode.TOP_RIGHT -> {
+                t = (b - h).coerceAtLeast(0f)
+                r = (l + w).coerceAtMost(1f)
+                l = r - w
+                b = t + h
+            }
+            CropDragMode.BOTTOM_LEFT -> {
+                l = (r - w).coerceAtLeast(0f)
+                b = (t + h).coerceAtMost(1f)
+                r = l + w
+                t = b - h
+            }
+            else -> {
+                r = (l + w).coerceAtMost(1f)
+                b = (t + h).coerceAtMost(1f)
+                l = (r - w).coerceAtLeast(0f)
+                t = (b - h).coerceAtLeast(0f)
+            }
+        }
+    }
+
+    return VideoCropRect(l, t, r, b).normalized()
+}
+
+private fun fitCenteredAspectCrop(
+    videoWidth: Float,
+    videoHeight: Float,
+    targetAspect: Float
+): VideoCropRect {
+    val videoAspect = videoWidth / videoHeight
+    val (wFrac, hFrac) = if (videoAspect > targetAspect) {
+        (targetAspect / videoAspect).coerceIn(0.1f, 1f) to 1f
+    } else {
+        1f to (videoAspect / targetAspect).coerceIn(0.1f, 1f)
+    }
+    val left = (1f - wFrac) / 2f
+    val top = (1f - hFrac) / 2f
+    return VideoCropRect(left, top, left + wFrac, top + hFrac)
+}

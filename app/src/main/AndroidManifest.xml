@@ -637,6 +637,11 @@
         </activity>
 
         <activity
+            android:name="me.zhanghai.android.files.videoedit.VideoEditorActivity"
+            android:exported="false"
+            android:label="@string/video_edit_title" />
+
+        <activity
             android:name="me.zhanghai.android.files.viewer.pdf.PdfViewerActivity"
             android:exported="true"
             android:label="@string/pdf_viewer_title"

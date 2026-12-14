@@ -1,0 +1,612 @@
+/*
+ * Copyright (c) 2026 VFiles Contributors
+ * All Rights Reserved.
+ */
+
+package me.zhanghai.android.files.videoedit
+
+import android.content.Context
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
+import androidx.annotation.OptIn
+import androidx.media3.common.Effect
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.Crop
+import androidx.media3.effect.Presentation
+import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
+import java.io.File
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * High-efficiency MP4 video transform engine powered by AndroidX Media3 Transformer
+ * (GPU Shader effects + hardware MediaCodec) with lossless MediaMuxer fast path for pure rotation.
+ */
+@OptIn(UnstableApi::class)
+class VideoTransformEngine(private val context: Context) {
+
+    @Throws(IOException::class)
+    fun execute(
+        inputFiles: List<File>,
+        outputFile: File,
+        request: VideoEditRequest,
+        onProgress: (Int) -> Unit
+    ) {
+        if (outputFile.exists()) {
+            outputFile.delete()
+        }
+        when (request) {
+            is VideoEditRequest.Trim -> executeTrim(
+                inputFile = inputFiles.single(),
+                outputFile = outputFile,
+                startMs = request.startMs,
+                endMs = request.endMs,
+                quickMode = request.quickMode,
+                quality = request.quality,
+                onProgress = onProgress
+            )
+            is VideoEditRequest.RotateFlip -> executeRotateFlip(
+                inputFile = inputFiles.single(),
+                outputFile = outputFile,
+                spec = request.spec,
+                quality = request.quality,
+                onProgress = onProgress
+            )
+            is VideoEditRequest.Crop -> executeCrop(
+                inputFile = inputFiles.single(),
+                outputFile = outputFile,
+                cropRect = request.cropRect,
+                quality = request.quality,
+                onProgress = onProgress
+            )
+            is VideoEditRequest.Merge -> executeMerge(
+                inputFiles = inputFiles,
+                outputFile = outputFile,
+                quickMode = request.quickMode,
+                quality = request.quality,
+                onProgress = onProgress
+            )
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun executeTrim(
+        inputFile: File,
+        outputFile: File,
+        startMs: Long,
+        endMs: Long,
+        quickMode: Boolean,
+        quality: VideoQuality,
+        onProgress: (Int) -> Unit
+    ) {
+        val meta = VideoMediaInspector.inspect(inputFile)
+        val safeStart = startMs.coerceAtLeast(0L)
+        val safeEnd = if (meta.durationMs > 0L) {
+            endMs.coerceIn(safeStart + 100L, meta.durationMs)
+        } else {
+            endMs.coerceAtLeast(safeStart + 100L)
+        }
+
+        val mediaItem = MediaItem.Builder()
+            .setUri(Uri.fromFile(inputFile))
+            .setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(safeStart)
+                    .setEndPositionMs(safeEnd)
+                    .build()
+            )
+            .build()
+
+        if (quickMode) {
+            // Fast true-lossless MP4 keyframe remux: preserves 100% original quality, B-frames,
+            // and 10-bit HDR / Dolby Vision colors without re-encoding.
+            val remuxed = try {
+                Mp4LosslessRemuxer.trimLossless(
+                    inputFile = inputFile,
+                    outputFile = outputFile,
+                    startMs = safeStart,
+                    endMs = safeEnd,
+                    onProgress = onProgress
+                )
+                true
+            } catch (e: InterruptedIOException) {
+                throw e
+            } catch (_: Exception) {
+                outputFile.delete()
+                false
+            }
+            if (remuxed) {
+                return
+            }
+
+            // Fallback for non-MP4 containers (e.g. MKV/WebM/AVI): use Media3 hardware re-encode
+            // with HDR->SDR tone-mapping so HDR inputs never suffer hardware HDR color shift.
+            val edited = EditedMediaItem.Builder(mediaItem).build()
+            val composition = Composition.Builder(buildSequence(listOf(edited), meta.hasAudio))
+                .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
+                .build()
+            runTransformer(
+                outputFile = outputFile,
+                configureBuilder = {
+                    setVideoMimeType(MimeTypes.VIDEO_H264)
+                    setAudioMimeType(MimeTypes.AUDIO_AAC)
+                },
+                start = { transformer ->
+                    transformer.start(composition, outputFile.absolutePath)
+                },
+                onProgress = onProgress
+            )
+            return
+        }
+
+        // Slow Trim: full hardware re-encode with explicit quality target bitrate.
+        val evenW = VideoEditGeometry.toEvenDimension(meta.displayWidth.takeIf { it > 0 } ?: 1280)
+        val evenH = VideoEditGeometry.toEvenDimension(meta.displayHeight.takeIf { it > 0 } ?: 720)
+        val targetBitrate = quality.resolveTargetVideoBitrateBps(
+            width = evenW,
+            height = evenH,
+            frameRate = meta.frameRate,
+            sourceBitrateBps = meta.bitrateBps
+        )
+        // Attaching Presentation ensures Transformer runs the hardware video encoder so the
+        // chosen HIGH/MEDIUM/LOW quality bitrate is always respected instead of remux-bypassed.
+        val presentation = Presentation.createForWidthAndHeight(
+            evenW,
+            evenH,
+            Presentation.LAYOUT_SCALE_TO_FIT
+        )
+        val edited = EditedMediaItem.Builder(mediaItem)
+            .setEffects(Effects(emptyList(), listOf<Effect>(presentation)))
+            .build()
+        val composition = Composition.Builder(buildSequence(listOf(edited), meta.hasAudio))
+            .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
+            .build()
+
+        runTransformer(
+            outputFile = outputFile,
+            configureBuilder = {
+                setVideoMimeType(MimeTypes.VIDEO_H264)
+                setAudioMimeType(MimeTypes.AUDIO_AAC)
+                setEncoderFactory(buildEncoderFactory(targetBitrate))
+            },
+            start = { transformer ->
+                transformer.start(composition, outputFile.absolutePath)
+            },
+            onProgress = onProgress
+        )
+    }
+
+    @Throws(IOException::class)
+    private fun executeRotateFlip(
+        inputFile: File,
+        outputFile: File,
+        spec: VideoRotateFlipSpec,
+        quality: VideoQuality,
+        onProgress: (Int) -> Unit
+    ) {
+        val meta = VideoMediaInspector.inspect(inputFile)
+
+        // Fast lossless path when only rotating by multiples of 90° without flipping.
+        if (spec.isPureRotation) {
+            val remuxed = try {
+                Mp4LosslessRemuxer.rotateLossless(
+                    inputFile = inputFile,
+                    outputFile = outputFile,
+                    deltaRotationClockwise = spec.normalizedRotationDegrees,
+                    onProgress = onProgress
+                )
+                true
+            } catch (e: InterruptedIOException) {
+                throw e
+            } catch (_: Exception) {
+                outputFile.delete()
+                // Fallback to platform MediaMuxer for non-Media3-remuxable inputs
+                val newOrientation = (meta.rotationDegrees + spec.normalizedRotationDegrees) % 360
+                try {
+                    remuxWithOrientation(
+                        inputFile = inputFile,
+                        outputFile = outputFile,
+                        orientationHint = newOrientation,
+                        durationUs = meta.durationMs * 1000L,
+                        onProgress = onProgress
+                    )
+                    true
+                } catch (ie: InterruptedIOException) {
+                    throw ie
+                } catch (_: Exception) {
+                    outputFile.delete()
+                    false
+                }
+            }
+            if (remuxed) {
+                onProgress(100)
+                return
+            }
+        }
+
+        // GPU Shader path for flip (and fallback for non-MP4-muxable containers).
+        val rotated90 = spec.normalizedRotationDegrees == 90 || spec.normalizedRotationDegrees == 270
+        val outW = VideoEditGeometry.toEvenDimension(
+            (if (rotated90) meta.displayHeight else meta.displayWidth).takeIf { it > 0 } ?: 1280
+        )
+        val outH = VideoEditGeometry.toEvenDimension(
+            (if (rotated90) meta.displayWidth else meta.displayHeight).takeIf { it > 0 } ?: 720
+        )
+        val targetBitrate = quality.resolveTargetVideoBitrateBps(
+            width = outW,
+            height = outH,
+            frameRate = meta.frameRate,
+            sourceBitrateBps = meta.bitrateBps
+        )
+
+        val transformEffect = ScaleAndRotateTransformation.Builder()
+            .setScale(spec.scaleX, spec.scaleY)
+            .setRotationDegrees(spec.media3RotationDegrees)
+            .build()
+        val effects = listOf<Effect>(
+            transformEffect,
+            Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_SCALE_TO_FIT)
+        )
+        val mediaItem = MediaItem.fromUri(Uri.fromFile(inputFile))
+        val edited = EditedMediaItem.Builder(mediaItem)
+            .setEffects(Effects(emptyList(), effects))
+            .build()
+        val composition = Composition.Builder(buildSequence(listOf(edited), meta.hasAudio))
+            .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
+            .build()
+
+        runTransformer(
+            outputFile = outputFile,
+            configureBuilder = {
+                setVideoMimeType(MimeTypes.VIDEO_H264)
+                setAudioMimeType(MimeTypes.AUDIO_AAC)
+                setEncoderFactory(buildEncoderFactory(targetBitrate))
+            },
+            start = { transformer ->
+                transformer.start(composition, outputFile.absolutePath)
+            },
+            onProgress = onProgress
+        )
+    }
+
+    @Throws(IOException::class)
+    private fun executeCrop(
+        inputFile: File,
+        outputFile: File,
+        cropRect: VideoCropRect,
+        quality: VideoQuality,
+        onProgress: (Int) -> Unit
+    ) {
+        val meta = VideoMediaInspector.inspect(inputFile)
+        val baseW = meta.displayWidth.takeIf { it > 0 } ?: 1280
+        val baseH = meta.displayHeight.takeIf { it > 0 } ?: 720
+        val (outW, outH) = VideoEditGeometry.computeCroppedEvenSize(baseW, baseH, cropRect)
+        val targetBitrate = quality.resolveTargetVideoBitrateBps(
+            width = outW,
+            height = outH,
+            frameRate = meta.frameRate,
+            sourceBitrateBps = meta.bitrateBps
+        )
+
+        val ndc = cropRect.toMedia3Ndc()
+        val effects = listOf<Effect>(
+            Crop(ndc.left, ndc.right, ndc.bottom, ndc.top),
+            Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_SCALE_TO_FIT)
+        )
+        val mediaItem = MediaItem.fromUri(Uri.fromFile(inputFile))
+        val edited = EditedMediaItem.Builder(mediaItem)
+            .setEffects(Effects(emptyList(), effects))
+            .build()
+        val composition = Composition.Builder(buildSequence(listOf(edited), meta.hasAudio))
+            .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
+            .build()
+
+        runTransformer(
+            outputFile = outputFile,
+            configureBuilder = {
+                setVideoMimeType(MimeTypes.VIDEO_H264)
+                setAudioMimeType(MimeTypes.AUDIO_AAC)
+                setEncoderFactory(buildEncoderFactory(targetBitrate))
+            },
+            start = { transformer ->
+                transformer.start(composition, outputFile.absolutePath)
+            },
+            onProgress = onProgress
+        )
+    }
+
+    @Throws(IOException::class)
+    private fun executeMerge(
+        inputFiles: List<File>,
+        outputFile: File,
+        quickMode: Boolean,
+        quality: VideoQuality,
+        onProgress: (Int) -> Unit
+    ) {
+        require(inputFiles.size >= 2) { "Merge requires at least 2 videos" }
+
+        if (quickMode) {
+            val remuxed = try {
+                Mp4LosslessRemuxer.mergeLossless(
+                    inputFiles = inputFiles,
+                    outputFile = outputFile,
+                    onProgress = onProgress
+                )
+                true
+            } catch (e: InterruptedIOException) {
+                throw e
+            } catch (_: Exception) {
+                outputFile.delete()
+                false
+            }
+            if (remuxed) {
+                return
+            }
+        }
+
+        val metas = inputFiles.map { VideoMediaInspector.inspect(it) }
+        val first = metas.first()
+        val targetW = VideoEditGeometry.toEvenDimension(first.displayWidth.takeIf { it > 0 } ?: 1280)
+        val targetH = VideoEditGeometry.toEvenDimension(first.displayHeight.takeIf { it > 0 } ?: 720)
+        val maxFps = metas.maxOfOrNull { it.frameRate }?.takeIf { it > 0f } ?: 30f
+        val avgBitrate = metas.mapNotNull { it.bitrateBps.takeIf { b -> b > 0 } }
+            .takeIf { it.isNotEmpty() }
+            ?.average()?.toInt() ?: 0
+        val targetBitrate = quality.resolveTargetVideoBitrateBps(
+            width = targetW,
+            height = targetH,
+            frameRate = maxFps,
+            sourceBitrateBps = avgBitrate
+        )
+
+        val sharedPresentation = Presentation.createForWidthAndHeight(
+            targetW,
+            targetH,
+            Presentation.LAYOUT_SCALE_TO_FIT
+        )
+        val editedItems = inputFiles.map { file ->
+            EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(file)))
+                .setEffects(Effects(emptyList(), listOf<Effect>(sharedPresentation)))
+                .build()
+        }
+        val hasAnyAudio = metas.any { it.hasAudio }
+        val sequence = buildSequence(editedItems, hasAnyAudio)
+        val composition = Composition.Builder(sequence)
+            .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
+            .build()
+
+        runTransformer(
+            outputFile = outputFile,
+            configureBuilder = {
+                setVideoMimeType(MimeTypes.VIDEO_H264)
+                setAudioMimeType(MimeTypes.AUDIO_AAC)
+                setEncoderFactory(buildEncoderFactory(targetBitrate))
+            },
+            start = { transformer ->
+                transformer.start(composition, outputFile.absolutePath)
+            },
+            onProgress = onProgress
+        )
+    }
+
+    private fun buildSequence(
+        items: List<EditedMediaItem>,
+        hasAudio: Boolean
+    ): EditedMediaItemSequence =
+        if (hasAudio) {
+            EditedMediaItemSequence.withAudioAndVideoFrom(items)
+        } else {
+            EditedMediaItemSequence.withVideoFrom(items)
+        }
+
+    private fun buildEncoderFactory(targetVideoBitrateBps: Int): DefaultEncoderFactory {
+        val videoSettings = VideoEncoderSettings.Builder()
+            .setBitrate(targetVideoBitrateBps)
+            .build()
+        return DefaultEncoderFactory.Builder(context)
+            .setRequestedVideoEncoderSettings(videoSettings)
+            .build()
+    }
+
+    @Throws(IOException::class)
+    private fun runTransformer(
+        outputFile: File,
+        configureBuilder: Transformer.Builder.() -> Unit,
+        start: (Transformer) -> Unit,
+        onProgress: (Int) -> Unit
+    ) {
+        val thread = HandlerThread("VFilesVideoTransform")
+        thread.start()
+        val handler = Handler(thread.looper)
+        val latch = CountDownLatch(1)
+        val errorRef = AtomicReference<Throwable?>(null)
+        val finished = AtomicBoolean(false)
+        val transformerRef = AtomicReference<Transformer?>(null)
+
+        try {
+            handler.post {
+                try {
+                    val builder = Transformer.Builder(context)
+                        .setLooper(thread.looper)
+                        .addListener(object : Transformer.Listener {
+                            override fun onCompleted(
+                                composition: Composition,
+                                exportResult: ExportResult
+                            ) {
+                                if (finished.compareAndSet(false, true)) {
+                                    onProgress(100)
+                                    latch.countDown()
+                                }
+                            }
+
+                            override fun onError(
+                                composition: Composition,
+                                exportResult: ExportResult,
+                                exportException: ExportException
+                            ) {
+                                if (finished.compareAndSet(false, true)) {
+                                    errorRef.set(exportException)
+                                    latch.countDown()
+                                }
+                            }
+                        })
+                    builder.configureBuilder()
+                    val transformer = builder.build()
+                    transformerRef.set(transformer)
+                    start(transformer)
+
+                    val progressHolder = ProgressHolder()
+                    val pollRunnable = object : Runnable {
+                        override fun run() {
+                            if (finished.get()) return
+                            val state = transformer.getProgress(progressHolder)
+                            if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                                onProgress(progressHolder.progress.coerceIn(0, 99))
+                            }
+                            handler.postDelayed(this, 150L)
+                        }
+                    }
+                    handler.postDelayed(pollRunnable, 150L)
+                } catch (t: Throwable) {
+                    if (finished.compareAndSet(false, true)) {
+                        errorRef.set(t)
+                        latch.countDown()
+                    }
+                }
+            }
+
+            while (!finished.get()) {
+                if (Thread.interrupted()) {
+                    finished.set(true)
+                    val cancelLatch = CountDownLatch(1)
+                    handler.post {
+                        runCatching { transformerRef.get()?.cancel() }
+                        cancelLatch.countDown()
+                    }
+                    cancelLatch.await(3, TimeUnit.SECONDS)
+                    outputFile.delete()
+                    throw InterruptedIOException("Video transform cancelled")
+                }
+                try {
+                    latch.await(150, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    finished.set(true)
+                    val cancelLatch = CountDownLatch(1)
+                    handler.post {
+                        runCatching { transformerRef.get()?.cancel() }
+                        cancelLatch.countDown()
+                    }
+                    cancelLatch.await(3, TimeUnit.SECONDS)
+                    outputFile.delete()
+                    throw InterruptedIOException("Video transform interrupted")
+                }
+            }
+
+            errorRef.get()?.let { err ->
+                outputFile.delete()
+                if (err is IOException) throw err
+                throw IOException(err.message ?: "Video transform failed", err)
+            }
+        } finally {
+            thread.quitSafely()
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun remuxWithOrientation(
+        inputFile: File,
+        outputFile: File,
+        orientationHint: Int,
+        durationUs: Long,
+        onProgress: (Int) -> Unit
+    ) {
+        val extractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+        try {
+            extractor.setDataSource(inputFile.absolutePath)
+            val trackCount = extractor.trackCount
+            if (trackCount <= 0) throw IOException("No tracks found")
+
+            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer.setOrientationHint(orientationHint)
+
+            val trackIndexMap = HashMap<Int, Int>(trackCount)
+            var maxBufferSize = 256 * 1024
+            for (i in 0 until trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("video/") || mime.startsWith("audio/")) {
+                    extractor.selectTrack(i)
+                    trackIndexMap[i] = muxer.addTrack(format)
+                    if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                        maxBufferSize = maxOf(maxBufferSize, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
+                    }
+                }
+            }
+            if (trackIndexMap.isEmpty()) throw IOException("No audio/video tracks to remux")
+
+            muxer.start()
+            muxerStarted = true
+
+            val buffer = ByteBuffer.allocate(maxBufferSize)
+            val bufferInfo = MediaCodec.BufferInfo()
+            var lastProgress = -1
+            while (true) {
+                if (Thread.interrupted()) {
+                    throw InterruptedIOException("Video rotation cancelled")
+                }
+                val sampleSize = extractor.readSampleData(buffer, 0)
+                if (sampleSize < 0) break
+                val sourceTrack = extractor.sampleTrackIndex
+                val destTrack = trackIndexMap[sourceTrack]
+                if (destTrack != null) {
+                    bufferInfo.offset = 0
+                    bufferInfo.size = sampleSize
+                    bufferInfo.presentationTimeUs = extractor.sampleTime
+                    bufferInfo.flags = extractor.sampleFlags
+                    muxer.writeSampleData(destTrack, buffer, bufferInfo)
+                    if (durationUs > 0L) {
+                        val pct = ((bufferInfo.presentationTimeUs * 99L) / durationUs)
+                            .toInt().coerceIn(0, 99)
+                        if (pct != lastProgress) {
+                            lastProgress = pct
+                            onProgress(pct)
+                        }
+                    }
+                }
+                extractor.advance()
+            }
+        } finally {
+            runCatching { extractor.release() }
+            if (muxer != null) {
+                if (muxerStarted) {
+                    runCatching { muxer.stop() }
+                }
+                runCatching { muxer.release() }
+            }
+        }
+    }
+}

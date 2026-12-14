@@ -456,6 +456,9 @@ class FileListActivityTest {
         composeTestRule.onNodeWithText("photo.jpg").performClick()
         composeTestRule.onNodeWithText("2").assertIsDisplayed()
         captureScreenRoboImage("build/screenshots/file_list_selection.png")
+        // Left tri-state checkbox selects all when partially selected, then clears all.
+        composeTestRule.onNodeWithContentDescription("Select all").performClick()
+        composeTestRule.onNodeWithText("4").assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription("Close").performClick()
         composeTestRule.onNodeWithText("2 folders, 2 files").assertIsDisplayed()
     }

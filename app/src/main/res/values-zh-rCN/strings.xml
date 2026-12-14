@@ -704,6 +704,12 @@
         <item>查看内容</item>
         <item>询问操作</item>
     </string-array>
+    <string name="settings_video_quality_title">视频质量</string>
+    <string-array name="settings_video_quality_entries">
+        <item>高</item>
+        <item>中</item>
+        <item>低</item>
+    </string-array>
     <string name="settings_show_pdf_thumbnail_pre_28_title">显示 PDF 文档缩略图</string>
     <string name="settings_show_pdf_thumbnail_pre_28_summary">可能导致应用在旧版 Android 上不稳定</string>
     <string name="settings_read_remote_files_for_thumbnail_title">读取远程文件以显示缩略图</string>
@@ -848,4 +854,50 @@
     <string name="image_compress_summary_partial">已压缩 %1$d 张，跳过 %2$d 张，节省 %3$s</string>
     <string name="image_compress_summary_all_minimal">所选图片均已最小</string>
     <string name="image_compress_summary_failed">图片压缩失败</string>
+
+    <string name="file_item_action_edit_video">编辑视频</string>
+    <string name="file_list_select_action_edit_video">编辑视频</string>
+    <string name="file_list_select_action_merge_videos">合并视频</string>
+    <string name="video_edit_title">编辑视频</string>
+    <string name="video_edit_action_export">导出</string>
+    <string name="video_edit_loading_metadata">正在读取视频信息…</string>
+    <string name="video_edit_tab_trim">裁剪时长</string>
+    <string name="video_edit_tab_rotate_flip">旋转翻转</string>
+    <string name="video_edit_tab_crop">画面裁剪</string>
+    <string name="video_trim_start_format">开始 %1$s</string>
+    <string name="video_trim_end_format">结束 %1$s</string>
+    <string name="video_trim_duration_format">时长 %1$s</string>
+    <string name="video_trim_nudge_back_1s">-1秒</string>
+    <string name="video_trim_nudge_forward_1s">+1秒</string>
+    <string name="video_trim_mode_quick">快速裁剪</string>
+    <string name="video_trim_mode_slow">慢速重编</string>
+    <string name="video_trim_mode_quick_summary">无损关键帧秒剪：100% 保留原画质与 HDR/杜比色彩（起点自动对齐最近关键帧）</string>
+    <string name="video_rotate_left">向左旋转 90°</string>
+    <string name="video_rotate_right">向右旋转 90°</string>
+    <string name="video_rotate_left_short">左转 90°</string>
+    <string name="video_rotate_right_short">右转 90°</string>
+    <string name="video_flip_horizontal">水平翻转</string>
+    <string name="video_flip_vertical">垂直翻转</string>
+    <string name="video_rotate_lossless_hint">纯 90° 旋转仅更新方向元数据，无损秒级完成</string>
+    <string name="video_crop_output_size_format">输出尺寸：%1$d × %2$d</string>
+    <string name="video_crop_aspect_free">自由</string>
+    <string name="video_merge_title">合并视频</string>
+    <string name="video_merge_subtitle_format">共 %1$d 个视频 · %2$s</string>
+    <string name="video_merge_action_export">合并视频</string>
+    <string name="video_merge_mode_quick">快速合并</string>
+    <string name="video_merge_mode_slow">慢速重编</string>
+    <string name="video_merge_checking_fast_support">正在检测是否支持快速合并…</string>
+    <string name="video_merge_mode_quick_summary">参数一致：支持无损快速合并，100% 保留原画质与 HDR/杜比色彩</string>
+    <string name="video_merge_fast_unsupported_not_mp4">快速合并仅支持 MP4/MOV 视频，将使用慢速重编合并</string>
+    <string name="video_merge_fast_unsupported_video_mismatch">所选视频编码、分辨率、方向或色彩参数不一致，将使用慢速重编合并</string>
+    <string name="video_merge_fast_unsupported_audio_mismatch">所选视频音轨参数不一致，将使用慢速重编合并</string>
+    <string name="video_merge_fast_unsupported_generic">所选视频不支持快速合并，将使用慢速重编合并</string>
+    <string name="video_merge_move_up">上移</string>
+    <string name="video_merge_move_down">下移</string>
+    <string name="file_job_video_trim_notification_title">正在裁剪视频…</string>
+    <string name="file_job_video_rotate_notification_title">正在旋转视频…</string>
+    <string name="file_job_video_crop_notification_title">正在裁剪视频画面…</string>
+    <string name="file_job_video_merge_notification_title">正在合并视频…</string>
+    <string name="video_edit_summary_success">已保存 %1$s（%2$s）</string>
+    <string name="video_edit_summary_failed">视频处理失败</string>
 </resources>

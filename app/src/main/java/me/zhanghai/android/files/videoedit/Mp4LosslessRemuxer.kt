@@ -1,0 +1,935 @@
+/*
+ * Copyright (c) 2026 VFiles Contributors
+ * All Rights Reserved.
+ */
+
+package me.zhanghai.android.files.videoedit
+
+import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.DataReader
+import androidx.media3.common.Format
+import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.container.MdtaMetadataEntry
+import androidx.media3.container.Mp4LocationData
+import androidx.media3.container.Mp4OrientationData
+import androidx.media3.container.Mp4TimestampData
+import androidx.media3.datasource.ContentDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.FileDataSource
+import androidx.media3.extractor.DefaultExtractorInput
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.PositionHolder
+import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.mp4.Mp4Extractor
+import androidx.media3.extractor.text.SubtitleParser
+import androidx.media3.muxer.BufferInfo
+import androidx.media3.muxer.Mp4Muxer
+import androidx.media3.muxer.SeekableMuxerOutput
+import java8.nio.file.Path
+import me.zhanghai.android.files.file.fileProviderUri
+import me.zhanghai.android.files.provider.linux.isLinuxPath
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.nio.ByteBuffer
+
+enum class FastMergeIncompatibleReason {
+    TOO_FEW_CLIPS,
+    NOT_MP4,
+    VIDEO_PARAMS_MISMATCH,
+    AUDIO_PARAMS_MISMATCH,
+    INSPECT_FAILED
+}
+
+data class FastMergeCheckResult(
+    val supported: Boolean,
+    val reason: FastMergeIncompatibleReason? = null
+)
+
+/**
+ * Pure lossless MP4/MOV/M4V remuxer built on Media3 [Mp4Extractor] + [Mp4Muxer].
+ *
+ * Preserves original bitstreams byte-for-byte without decoding or re-encoding:
+ * - Preserves 10-bit HDR (HLG/PQ), Dolby Vision Profile 8.4 (`dvvC` + NAL 62 RPU), and `colr`.
+ * - Preserves B-frames cleanly via `Mp4Muxer` (`ctts`).
+ * - Aligns audio and video to the exact leading video keyframe (`anchorUs`) with zero hidden
+ *   edit-list frames, preventing start-of-playback fast-forward or A/V sync jitter on seek.
+ */
+@OptIn(UnstableApi::class)
+object Mp4LosslessRemuxer {
+
+    private data class Mp4TrackHeaderInfo(
+        val videoFormat: Format,
+        val audioFormat: Format?,
+        val durationUs: Long
+    )
+
+    fun checkFastMergeSupport(context: Context, paths: List<Path>): FastMergeCheckResult {
+        if (paths.size < 2) {
+            return FastMergeCheckResult(false, FastMergeIncompatibleReason.TOO_FEW_CLIPS)
+        }
+        val headers = ArrayList<Mp4TrackHeaderInfo>(paths.size)
+        for (path in paths) {
+            val header = try {
+                if (path.isLinuxPath) {
+                    val file = path.toFile()
+                    readHeader(Uri.fromFile(file), file.length()) { FileDataSource() }
+                } else {
+                    val uri = path.fileProviderUri
+                    readHeader(uri, C.LENGTH_UNSET.toLong()) { ContentDataSource(context) }
+                }
+            } catch (_: NotMp4Exception) {
+                return FastMergeCheckResult(false, FastMergeIncompatibleReason.NOT_MP4)
+            } catch (_: Exception) {
+                return FastMergeCheckResult(false, FastMergeIncompatibleReason.INSPECT_FAILED)
+            }
+            headers.add(header)
+        }
+        return checkHeadersCompatible(headers)
+    }
+
+    fun checkFastMergeSupport(files: List<File>): FastMergeCheckResult {
+        if (files.size < 2) {
+            return FastMergeCheckResult(false, FastMergeIncompatibleReason.TOO_FEW_CLIPS)
+        }
+        val headers = ArrayList<Mp4TrackHeaderInfo>(files.size)
+        for (file in files) {
+            val header = try {
+                readHeader(Uri.fromFile(file), file.length()) { FileDataSource() }
+            } catch (_: NotMp4Exception) {
+                return FastMergeCheckResult(false, FastMergeIncompatibleReason.NOT_MP4)
+            } catch (_: Exception) {
+                return FastMergeCheckResult(false, FastMergeIncompatibleReason.INSPECT_FAILED)
+            }
+            headers.add(header)
+        }
+        return checkHeadersCompatible(headers)
+    }
+
+    @Throws(IOException::class)
+    fun trimLossless(
+        inputFile: File,
+        outputFile: File,
+        startMs: Long,
+        endMs: Long,
+        onProgress: (Int) -> Unit
+    ) {
+        remuxSingle(
+            inputFile = inputFile,
+            outputFile = outputFile,
+            startUs = startMs.coerceAtLeast(0L) * 1000L,
+            endUs = endMs.coerceAtLeast(startMs + 100L) * 1000L,
+            deltaRotationClockwise = 0,
+            onProgress = onProgress
+        )
+    }
+
+    @Throws(IOException::class)
+    fun rotateLossless(
+        inputFile: File,
+        outputFile: File,
+        deltaRotationClockwise: Int,
+        onProgress: (Int) -> Unit
+    ) {
+        remuxSingle(
+            inputFile = inputFile,
+            outputFile = outputFile,
+            startUs = 0L,
+            endUs = Long.MAX_VALUE,
+            deltaRotationClockwise = ((deltaRotationClockwise % 360) + 360) % 360,
+            onProgress = onProgress
+        )
+    }
+
+    @Throws(IOException::class)
+    fun mergeLossless(
+        inputFiles: List<File>,
+        outputFile: File,
+        onProgress: (Int) -> Unit
+    ) {
+        val check = checkFastMergeSupport(inputFiles)
+        if (!check.supported) {
+            throw IOException("Inputs are not compatible for lossless merge: ${check.reason}")
+        }
+
+        val headers = inputFiles.map { file ->
+            readHeader(Uri.fromFile(file), file.length()) { FileDataSource() }
+        }
+        val first = headers.first()
+        val totalDurationUs = headers.sumOf { it.durationUs.coerceAtLeast(0L) }
+
+        var muxer: Mp4Muxer? = null
+        var fos: FileOutputStream? = null
+        try {
+            fos = FileOutputStream(outputFile)
+            val localMuxer = Mp4Muxer.Builder(SeekableMuxerOutput.of(fos))
+                .setSampleCopyingEnabled(true)
+                .setLastSampleDurationBehavior(
+                    Mp4Muxer.LAST_SAMPLE_DURATION_BEHAVIOR_SET_FROM_END_OF_STREAM_BUFFER_OR_DUPLICATE_PREVIOUS
+                )
+                .setAttemptStreamableOutputEnabled(true)
+                .build()
+            muxer = localMuxer
+
+            val muxerVideoTrackId = localMuxer.addTrack(first.videoFormat)
+            val muxerAudioTrackId = first.audioFormat?.let { localMuxer.addTrack(it) } ?: -1
+
+            val orientation = ((first.videoFormat.rotationDegrees % 360) + 360) % 360
+            localMuxer.addMetadataEntry(Mp4OrientationData(orientation))
+            copyContainerMetadata(first.videoFormat, localMuxer)
+
+            var timelineOffsetUs = 0L
+            var lastAudioWrittenPtsUs = C.TIME_UNSET
+            var lastProgress = -1
+
+            for (clipIndex in inputFiles.indices) {
+                throwIfInterrupted()
+                val clipFile = inputFiles[clipIndex]
+                val clipHeader = headers[clipIndex]
+                val clipResult = appendClipSamples(
+                    inputFile = clipFile,
+                    muxer = localMuxer,
+                    muxerVideoTrackId = muxerVideoTrackId,
+                    muxerAudioTrackId = muxerAudioTrackId,
+                    timelineOffsetUs = timelineOffsetUs,
+                    initialLastAudioPtsUs = lastAudioWrittenPtsUs,
+                    onVideoPtsWritten = { globalVideoPts ->
+                        if (totalDurationUs > 0L) {
+                            val pct = ((globalVideoPts * 99L) / totalDurationUs)
+                                .toInt().coerceIn(0, 99)
+                            if (pct != lastProgress) {
+                                lastProgress = pct
+                                onProgress(pct)
+                            }
+                        }
+                    }
+                )
+                lastAudioWrittenPtsUs = clipResult.lastAudioPtsUs
+                val clipAdvanceUs = maxOf(
+                    clipResult.clipVideoEndRelativeUs,
+                    clipResult.clipAudioEndRelativeUs,
+                    clipHeader.durationUs.takeIf { it > 0L && clipResult.clipVideoEndRelativeUs <= 0L } ?: 0L
+                )
+                timelineOffsetUs += clipAdvanceUs
+            }
+
+            localMuxer.close()
+            muxer = null
+            fos.close()
+            fos = null
+            onProgress(100)
+        } catch (e: Throwable) {
+            runCatching { muxer?.close() }
+            runCatching { fos?.close() }
+            outputFile.delete()
+            if (e is InterruptedIOException) throw e
+            if (e is IOException) throw e
+            throw IOException(e.message ?: "Lossless MP4 merge failed", e)
+        }
+    }
+
+    private data class AppendClipResult(
+        val clipVideoEndRelativeUs: Long,
+        val clipAudioEndRelativeUs: Long,
+        val lastAudioPtsUs: Long
+    )
+
+    @Throws(IOException::class)
+    private fun appendClipSamples(
+        inputFile: File,
+        muxer: Mp4Muxer,
+        muxerVideoTrackId: Int,
+        muxerAudioTrackId: Int,
+        timelineOffsetUs: Long,
+        initialLastAudioPtsUs: Long,
+        onVideoPtsWritten: (Long) -> Unit
+    ): AppendClipResult {
+        val fileLength = inputFile.length()
+        if (fileLength <= 0L) throw IOException("Empty clip file")
+
+        val extractor = Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED, 0)
+        val dataSource = FileDataSource()
+        try {
+            val uri = Uri.fromFile(inputFile)
+            dataSource.open(DataSpec(uri))
+            var extractorInput = DefaultExtractorInput(dataSource, 0L, fileLength)
+            if (!extractor.sniff(extractorInput)) {
+                throw NotMp4Exception("Clip is not an MP4/MOV container")
+            }
+            extractorInput.resetPeekPosition()
+
+            val tracks = linkedMapOf<Int, RemuxTrack>()
+            var seekMap: SeekMap? = null
+            var tracksEnded = false
+            var muxerReady = false
+            var videoAnchorUs = C.TIME_UNSET
+            var maxVideoRelativePtsUs = 0L
+            var prevVideoRelativePtsUs = C.TIME_UNSET
+            var lastVideoFrameDurationUs = 33_333L
+            var maxAudioRelativePtsUs = 0L
+            var prevAudioRelativePtsUs = C.TIME_UNSET
+            var lastAudioFrameDurationUs = 21_333L
+            var lastGlobalAudioPtsUs = initialLastAudioPtsUs
+            val pendingAudio = ArrayList<BufferedSample>()
+
+            fun writeClipSample(track: RemuxTrack, data: ByteArray, size: Int, ptsUs: Long, flags: Int) {
+                val relPts = (ptsUs - videoAnchorUs).coerceAtLeast(0L)
+                val cleanFlags = if ((flags and C.BUFFER_FLAG_KEY_FRAME) != 0) {
+                    C.BUFFER_FLAG_KEY_FRAME
+                } else {
+                    0
+                }
+                if (track.trackType == C.TRACK_TYPE_VIDEO) {
+                    if (prevVideoRelativePtsUs != C.TIME_UNSET && relPts > prevVideoRelativePtsUs) {
+                        val delta = relPts - prevVideoRelativePtsUs
+                        if (delta in 1_000L..200_000L) {
+                            lastVideoFrameDurationUs = delta
+                        }
+                    }
+                    prevVideoRelativePtsUs = relPts
+                    if (relPts > maxVideoRelativePtsUs) {
+                        maxVideoRelativePtsUs = relPts
+                    }
+                    val globalPts = timelineOffsetUs + relPts
+                    muxer.writeSampleData(
+                        muxerVideoTrackId,
+                        ByteBuffer.wrap(data, 0, size),
+                        BufferInfo(globalPts, size, cleanFlags)
+                    )
+                    track.writtenSamples++
+                    onVideoPtsWritten(globalPts)
+                } else if (track.trackType == C.TRACK_TYPE_AUDIO && muxerAudioTrackId >= 0) {
+                    if (prevAudioRelativePtsUs != C.TIME_UNSET && relPts > prevAudioRelativePtsUs) {
+                        val delta = relPts - prevAudioRelativePtsUs
+                        if (delta in 1_000L..100_000L) {
+                            lastAudioFrameDurationUs = delta
+                        }
+                    }
+                    prevAudioRelativePtsUs = relPts
+                    if (relPts > maxAudioRelativePtsUs) {
+                        maxAudioRelativePtsUs = relPts
+                    }
+                    var globalPts = timelineOffsetUs + relPts
+                    if (lastGlobalAudioPtsUs != C.TIME_UNSET && globalPts <= lastGlobalAudioPtsUs) {
+                        globalPts = lastGlobalAudioPtsUs + 1L
+                    }
+                    lastGlobalAudioPtsUs = globalPts
+                    muxer.writeSampleData(
+                        muxerAudioTrackId,
+                        ByteBuffer.wrap(data, 0, size),
+                        BufferInfo(globalPts, size, cleanFlags)
+                    )
+                    track.writtenSamples++
+                }
+            }
+
+            fun onSampleReady(track: RemuxTrack, data: ByteArray, size: Int, timeUs: Long, flags: Int) {
+                if (!muxerReady || size <= 0) return
+                if (track.trackType == C.TRACK_TYPE_VIDEO) {
+                    val isKey = (flags and C.BUFFER_FLAG_KEY_FRAME) != 0
+                    if (videoAnchorUs == C.TIME_UNSET) {
+                        if (!isKey) return
+                        videoAnchorUs = timeUs
+                        if (pendingAudio.isNotEmpty()) {
+                            for (sample in pendingAudio) {
+                                if (sample.timeUs >= videoAnchorUs - 15_000L) {
+                                    writeClipSample(sample.track, sample.data, sample.size, sample.timeUs, sample.flags)
+                                }
+                            }
+                            pendingAudio.clear()
+                        }
+                    }
+                    if (timeUs < videoAnchorUs) return
+                    writeClipSample(track, data, size, timeUs, flags)
+                } else if (track.trackType == C.TRACK_TYPE_AUDIO && muxerAudioTrackId >= 0) {
+                    if (videoAnchorUs == C.TIME_UNSET) {
+                        if (pendingAudio.size < 128) {
+                            pendingAudio.add(BufferedSample(track, data.copyOf(size), size, timeUs, flags))
+                        }
+                        return
+                    }
+                    if (timeUs < videoAnchorUs - 15_000L) return
+                    writeClipSample(track, data, size, timeUs, flags)
+                }
+            }
+
+            extractor.init(object : ExtractorOutput {
+                override fun track(id: Int, type: Int): TrackOutput {
+                    val track = tracks.getOrPut(id) { RemuxTrack(id, type) }
+                    return SampleCollectingTrackOutput(track, ::onSampleReady)
+                }
+
+                override fun endTracks() {
+                    tracksEnded = true
+                }
+
+                override fun seekMap(map: SeekMap) {
+                    seekMap = map
+                }
+            })
+
+            val positionHolder = PositionHolder()
+            while (!tracksEnded || seekMap == null) {
+                throwIfInterrupted()
+                val res = extractor.read(extractorInput, positionHolder)
+                if (res == Extractor.RESULT_SEEK) {
+                    dataSource.close()
+                    dataSource.open(DataSpec(uri, positionHolder.position, C.LENGTH_UNSET.toLong()))
+                    extractorInput = DefaultExtractorInput(dataSource, positionHolder.position, fileLength)
+                } else if (res == Extractor.RESULT_END_OF_INPUT) {
+                    throw IOException("Unexpected EOF while parsing clip header")
+                }
+            }
+
+            val map = checkNotNull(seekMap) { "Missing MP4 SeekMap" }
+            val startSeek = map.getSeekPoints(0L).first
+            extractor.seek(startSeek.position, startSeek.timeUs)
+            dataSource.close()
+            dataSource.open(DataSpec(uri, startSeek.position, C.LENGTH_UNSET.toLong()))
+            extractorInput = DefaultExtractorInput(dataSource, startSeek.position, fileLength)
+            muxerReady = true
+
+            while (true) {
+                throwIfInterrupted()
+                val res = extractor.read(extractorInput, positionHolder)
+                if (res == Extractor.RESULT_SEEK) {
+                    dataSource.close()
+                    dataSource.open(DataSpec(uri, positionHolder.position, C.LENGTH_UNSET.toLong()))
+                    extractorInput = DefaultExtractorInput(dataSource, positionHolder.position, fileLength)
+                } else if (res == Extractor.RESULT_END_OF_INPUT) {
+                    break
+                }
+            }
+
+            val videoTrack = tracks.values.firstOrNull { it.trackType == C.TRACK_TYPE_VIDEO }
+            if (videoTrack == null || videoTrack.writtenSamples <= 0) {
+                throw IOException("No video samples written for clip ${inputFile.name}")
+            }
+
+            val videoEndUs = maxVideoRelativePtsUs + lastVideoFrameDurationUs
+            val audioEndUs = if (muxerAudioTrackId >= 0 && prevAudioRelativePtsUs != C.TIME_UNSET) {
+                maxAudioRelativePtsUs + lastAudioFrameDurationUs
+            } else {
+                0L
+            }
+            return AppendClipResult(
+                clipVideoEndRelativeUs = videoEndUs,
+                clipAudioEndRelativeUs = audioEndUs,
+                lastAudioPtsUs = lastGlobalAudioPtsUs
+            )
+        } finally {
+            runCatching { extractor.release() }
+            runCatching { dataSource.close() }
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun remuxSingle(
+        inputFile: File,
+        outputFile: File,
+        startUs: Long,
+        endUs: Long,
+        deltaRotationClockwise: Int,
+        onProgress: (Int) -> Unit
+    ) {
+        val fileLength = inputFile.length()
+        if (fileLength <= 0L) throw IOException("Empty input file")
+
+        val extractor = Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED, 0)
+        val dataSource = FileDataSource()
+        var muxer: Mp4Muxer? = null
+        var fos: FileOutputStream? = null
+
+        try {
+            val uri = Uri.fromFile(inputFile)
+            dataSource.open(DataSpec(uri))
+            var extractorInput = DefaultExtractorInput(dataSource, 0L, fileLength)
+            if (!extractor.sniff(extractorInput)) {
+                throw NotMp4Exception("Input is not an MP4/MOV container")
+            }
+            extractorInput.resetPeekPosition()
+
+            val tracks = linkedMapOf<Int, RemuxTrack>()
+            var seekMap: SeekMap? = null
+            var tracksEnded = false
+
+            var muxerReady = false
+            var videoAnchorUs = C.TIME_UNSET
+            var effectiveEndUs = endUs
+            var totalDurationUs = 0L
+            var lastProgress = -1
+            val pendingAudioSamples = ArrayList<BufferedSample>()
+
+            fun writeSampleToMuxer(track: RemuxTrack, data: ByteArray, size: Int, ptsUs: Long, flags: Int) {
+                val m = muxer ?: return
+                val muxerTrackId = track.muxerTrackId
+                if (muxerTrackId < 0) return
+                val adjustedPts = (ptsUs - videoAnchorUs).coerceAtLeast(0L)
+                val finalPts = if (track.trackType == C.TRACK_TYPE_AUDIO) {
+                    val coerced = if (track.lastWrittenPtsUs != C.TIME_UNSET && adjustedPts < track.lastWrittenPtsUs) {
+                        track.lastWrittenPtsUs
+                    } else {
+                        adjustedPts
+                    }
+                    track.lastWrittenPtsUs = coerced
+                    coerced
+                } else {
+                    if (track.lastWrittenPtsUs == C.TIME_UNSET || adjustedPts > track.lastWrittenPtsUs) {
+                        track.lastWrittenPtsUs = adjustedPts
+                    }
+                    adjustedPts
+                }
+                val cleanFlags = if ((flags and C.BUFFER_FLAG_KEY_FRAME) != 0) {
+                    C.BUFFER_FLAG_KEY_FRAME
+                } else {
+                    0
+                }
+                m.writeSampleData(
+                    muxerTrackId,
+                    ByteBuffer.wrap(data, 0, size),
+                    BufferInfo(finalPts, size, cleanFlags)
+                )
+                track.writtenSamples++
+
+                if (track.trackType == C.TRACK_TYPE_VIDEO && totalDurationUs > 0L) {
+                    val pct = ((finalPts * 99L) / totalDurationUs).toInt().coerceIn(0, 99)
+                    if (pct != lastProgress) {
+                        lastProgress = pct
+                        onProgress(pct)
+                    }
+                }
+            }
+
+            fun onSampleReady(track: RemuxTrack, data: ByteArray, size: Int, timeUs: Long, flags: Int) {
+                if (!muxerReady || size <= 0) return
+                if (track.trackType != C.TRACK_TYPE_VIDEO && track.trackType != C.TRACK_TYPE_AUDIO) return
+                if (track.finished) return
+
+                if (track.trackType == C.TRACK_TYPE_VIDEO) {
+                    val isKey = (flags and C.BUFFER_FLAG_KEY_FRAME) != 0
+                    if (videoAnchorUs == C.TIME_UNSET) {
+                        if (!isKey) return
+                        videoAnchorUs = timeUs
+                        if (endUs != Long.MAX_VALUE) {
+                            effectiveEndUs = maxOf(endUs, videoAnchorUs + 100_000L)
+                            totalDurationUs = (effectiveEndUs - videoAnchorUs).coerceAtLeast(1L)
+                        } else {
+                            val mapDur = seekMap?.durationUs ?: C.TIME_UNSET
+                            totalDurationUs = if (mapDur > videoAnchorUs) mapDur - videoAnchorUs else 0L
+                        }
+                        if (pendingAudioSamples.isNotEmpty()) {
+                            for (sample in pendingAudioSamples) {
+                                if (sample.timeUs >= videoAnchorUs - 15_000L && sample.timeUs <= effectiveEndUs) {
+                                    writeSampleToMuxer(
+                                        sample.track,
+                                        sample.data,
+                                        sample.size,
+                                        sample.timeUs,
+                                        sample.flags
+                                    )
+                                }
+                            }
+                            pendingAudioSamples.clear()
+                        }
+                    }
+
+                    if (timeUs < videoAnchorUs) return
+
+                    if (effectiveEndUs != Long.MAX_VALUE && timeUs > effectiveEndUs) {
+                        if (isKey || timeUs > effectiveEndUs + 400_000L) {
+                            track.finished = true
+                        }
+                        return
+                    }
+
+                    writeSampleToMuxer(track, data, size, timeUs, flags)
+                } else {
+                    if (videoAnchorUs == C.TIME_UNSET) {
+                        if (pendingAudioSamples.size < 128) {
+                            pendingAudioSamples.add(
+                                BufferedSample(track, data.copyOf(size), size, timeUs, flags)
+                            )
+                        }
+                        return
+                    }
+                    if (timeUs < videoAnchorUs - 15_000L) return
+                    if (effectiveEndUs != Long.MAX_VALUE && timeUs > effectiveEndUs) {
+                        track.finished = true
+                        return
+                    }
+                    writeSampleToMuxer(track, data, size, timeUs, flags)
+                }
+            }
+
+            extractor.init(object : ExtractorOutput {
+                override fun track(id: Int, type: Int): TrackOutput {
+                    val track = tracks.getOrPut(id) { RemuxTrack(id, type) }
+                    return SampleCollectingTrackOutput(track, ::onSampleReady)
+                }
+
+                override fun endTracks() {
+                    tracksEnded = true
+                }
+
+                override fun seekMap(map: SeekMap) {
+                    seekMap = map
+                }
+            })
+
+            val positionHolder = PositionHolder()
+            while (!tracksEnded || seekMap == null) {
+                throwIfInterrupted()
+                val res = extractor.read(extractorInput, positionHolder)
+                if (res == Extractor.RESULT_SEEK) {
+                    dataSource.close()
+                    dataSource.open(DataSpec(uri, positionHolder.position, C.LENGTH_UNSET.toLong()))
+                    extractorInput = DefaultExtractorInput(dataSource, positionHolder.position, fileLength)
+                } else if (res == Extractor.RESULT_END_OF_INPUT) {
+                    throw IOException("Unexpected EOF while parsing MP4 header")
+                }
+            }
+
+            val videoTrack = tracks.values.firstOrNull { it.trackType == C.TRACK_TYPE_VIDEO }
+                ?: throw IOException("No video track found")
+            val videoFormat = videoTrack.format
+                ?: throw IOException("Missing video track format")
+            val videoMime = videoFormat.sampleMimeType
+                ?: throw IOException("Missing video MIME type")
+            if (videoMime !in Mp4Muxer.SUPPORTED_VIDEO_SAMPLE_MIME_TYPES) {
+                throw IOException("Unsupported video MIME for lossless MP4 remux: $videoMime")
+            }
+
+            val audioTrack = tracks.values.firstOrNull {
+                it.trackType == C.TRACK_TYPE_AUDIO &&
+                    it.format?.sampleMimeType in Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES
+            }
+
+            fos = FileOutputStream(outputFile)
+            val localMuxer = Mp4Muxer.Builder(SeekableMuxerOutput.of(fos))
+                .setSampleCopyingEnabled(true)
+                .setLastSampleDurationBehavior(
+                    Mp4Muxer.LAST_SAMPLE_DURATION_BEHAVIOR_SET_FROM_END_OF_STREAM_BUFFER_OR_DUPLICATE_PREVIOUS
+                )
+                .setAttemptStreamableOutputEnabled(true)
+                .build()
+            muxer = localMuxer
+
+            videoTrack.muxerTrackId = localMuxer.addTrack(videoFormat)
+            audioTrack?.format?.let { audioFormat ->
+                audioTrack.muxerTrackId = localMuxer.addTrack(audioFormat)
+            }
+
+            val finalOrientation =
+                (((videoFormat.rotationDegrees + deltaRotationClockwise) % 360) + 360) % 360
+            localMuxer.addMetadataEntry(Mp4OrientationData(finalOrientation))
+            copyContainerMetadata(videoFormat, localMuxer)
+
+            val map = checkNotNull(seekMap) { "Missing MP4 SeekMap" }
+            val targetSeek = if (startUs > 0L && map.isSeekable) {
+                map.getSeekPoints(startUs).first
+            } else {
+                map.getSeekPoints(0L).first
+            }
+            extractor.seek(targetSeek.position, targetSeek.timeUs)
+            dataSource.close()
+            dataSource.open(DataSpec(uri, targetSeek.position, C.LENGTH_UNSET.toLong()))
+            extractorInput = DefaultExtractorInput(dataSource, targetSeek.position, fileLength)
+            muxerReady = true
+
+            val activeTracks = listOfNotNull(videoTrack, audioTrack)
+            while (activeTracks.any { !it.finished }) {
+                throwIfInterrupted()
+                val res = extractor.read(extractorInput, positionHolder)
+                if (res == Extractor.RESULT_SEEK) {
+                    dataSource.close()
+                    dataSource.open(DataSpec(uri, positionHolder.position, C.LENGTH_UNSET.toLong()))
+                    extractorInput = DefaultExtractorInput(dataSource, positionHolder.position, fileLength)
+                } else if (res == Extractor.RESULT_END_OF_INPUT) {
+                    break
+                }
+            }
+
+            if (videoTrack.writtenSamples <= 0) {
+                throw IOException("No video samples written during lossless remux")
+            }
+
+            localMuxer.close()
+            muxer = null
+            fos.close()
+            fos = null
+            onProgress(100)
+        } catch (e: Throwable) {
+            runCatching { muxer?.close() }
+            runCatching { fos?.close() }
+            outputFile.delete()
+            if (e is InterruptedIOException) throw e
+            if (e is IOException) throw e
+            throw IOException(e.message ?: "Lossless MP4 remux failed", e)
+        } finally {
+            runCatching { extractor.release() }
+            runCatching { dataSource.close() }
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun readHeader(
+        uri: Uri,
+        knownLength: Long,
+        dataSourceFactory: () -> DataSource
+    ): Mp4TrackHeaderInfo {
+        val extractor = Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED, 0)
+        val dataSource = dataSourceFactory()
+        try {
+            val openedLength = dataSource.open(DataSpec(uri))
+            val length = if (knownLength > 0L) knownLength else openedLength
+            var extractorInput = DefaultExtractorInput(dataSource, 0L, length)
+            if (!extractor.sniff(extractorInput)) {
+                throw NotMp4Exception("Not an MP4/MOV container")
+            }
+            extractorInput.resetPeekPosition()
+
+            val tracks = linkedMapOf<Int, RemuxTrack>()
+            var seekMap: SeekMap? = null
+            var tracksEnded = false
+
+            extractor.init(object : ExtractorOutput {
+                override fun track(id: Int, type: Int): TrackOutput {
+                    val track = tracks.getOrPut(id) { RemuxTrack(id, type) }
+                    return HeaderOnlyTrackOutput(track)
+                }
+
+                override fun endTracks() {
+                    tracksEnded = true
+                }
+
+                override fun seekMap(map: SeekMap) {
+                    seekMap = map
+                }
+            })
+
+            val positionHolder = PositionHolder()
+            while (!tracksEnded || seekMap == null) {
+                val res = extractor.read(extractorInput, positionHolder)
+                if (res == Extractor.RESULT_SEEK) {
+                    dataSource.close()
+                    val pos = positionHolder.position
+                    val reopened = dataSource.open(DataSpec(uri, pos, C.LENGTH_UNSET.toLong()))
+                    val effectiveLen = if (length > 0L) length else if (reopened > 0L) pos + reopened else C.LENGTH_UNSET.toLong()
+                    extractorInput = DefaultExtractorInput(dataSource, pos, effectiveLen)
+                } else if (res == Extractor.RESULT_END_OF_INPUT) {
+                    throw IOException("Unexpected EOF while reading MP4 header")
+                }
+            }
+
+            val videoFormat = tracks.values.firstOrNull { it.trackType == C.TRACK_TYPE_VIDEO }?.format
+                ?: throw IOException("No video track")
+            val audioFormat = tracks.values.firstOrNull { it.trackType == C.TRACK_TYPE_AUDIO }?.format
+            val durationUs = checkNotNull(seekMap).durationUs
+                .takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+            return Mp4TrackHeaderInfo(videoFormat, audioFormat, durationUs)
+        } finally {
+            runCatching { extractor.release() }
+            runCatching { dataSource.close() }
+        }
+    }
+
+    private fun checkHeadersCompatible(headers: List<Mp4TrackHeaderInfo>): FastMergeCheckResult {
+        val base = headers.first()
+        val baseV = base.videoFormat
+        if (baseV.sampleMimeType !in Mp4Muxer.SUPPORTED_VIDEO_SAMPLE_MIME_TYPES) {
+            return FastMergeCheckResult(false, FastMergeIncompatibleReason.VIDEO_PARAMS_MISMATCH)
+        }
+        val baseA = base.audioFormat
+        if (baseA != null && baseA.sampleMimeType !in Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES) {
+            return FastMergeCheckResult(false, FastMergeIncompatibleReason.AUDIO_PARAMS_MISMATCH)
+        }
+
+        for (i in 1 until headers.size) {
+            val h = headers[i]
+            val v = h.videoFormat
+            val videoMatch = v.sampleMimeType == baseV.sampleMimeType &&
+                v.codecs == baseV.codecs &&
+                v.width == baseV.width &&
+                v.height == baseV.height &&
+                ((v.rotationDegrees % 360) + 360) % 360 == ((baseV.rotationDegrees % 360) + 360) % 360 &&
+                v.colorInfo == baseV.colorInfo &&
+                initDataEquals(v.initializationData, baseV.initializationData)
+            if (!videoMatch) {
+                return FastMergeCheckResult(false, FastMergeIncompatibleReason.VIDEO_PARAMS_MISMATCH)
+            }
+
+            val a = h.audioFormat
+            val audioMatch = if (baseA == null && a == null) {
+                true
+            } else if (baseA == null || a == null) {
+                false
+            } else {
+                a.sampleMimeType == baseA.sampleMimeType &&
+                    a.sampleRate == baseA.sampleRate &&
+                    a.channelCount == baseA.channelCount &&
+                    initDataEquals(a.initializationData, baseA.initializationData)
+            }
+            if (!audioMatch) {
+                return FastMergeCheckResult(false, FastMergeIncompatibleReason.AUDIO_PARAMS_MISMATCH)
+            }
+        }
+        return FastMergeCheckResult(true, null)
+    }
+
+    private fun initDataEquals(a: List<ByteArray>, b: List<ByteArray>): Boolean {
+        if (a.size != b.size) return false
+        for (i in a.indices) {
+            if (!a[i].contentEquals(b[i])) return false
+        }
+        return true
+    }
+
+    private fun copyContainerMetadata(videoFormat: Format, muxer: Mp4Muxer) {
+        val metadata = videoFormat.metadata ?: return
+        for (i in 0 until metadata.length()) {
+            when (val entry = metadata.get(i)) {
+                is Mp4TimestampData,
+                is Mp4LocationData,
+                is MdtaMetadataEntry -> muxer.addMetadataEntry(entry)
+            }
+        }
+    }
+
+    private fun throwIfInterrupted() {
+        if (Thread.interrupted()) {
+            throw InterruptedIOException("Lossless remux cancelled")
+        }
+    }
+
+    private class NotMp4Exception(message: String) : IOException(message)
+
+    private class RemuxTrack(
+        val id: Int,
+        val trackType: Int
+    ) {
+        var format: Format? = null
+        var muxerTrackId: Int = -1
+        var lastWrittenPtsUs: Long = C.TIME_UNSET
+        var writtenSamples: Int = 0
+        var finished: Boolean = false
+    }
+
+    private class BufferedSample(
+        val track: RemuxTrack,
+        val data: ByteArray,
+        val size: Int,
+        val timeUs: Long,
+        val flags: Int
+    )
+
+    private class HeaderOnlyTrackOutput(private val track: RemuxTrack) : TrackOutput {
+        private val scratch = ByteArray(16 * 1024)
+
+        override fun format(format: Format) {
+            track.format = format
+        }
+
+        override fun sampleData(
+            input: DataReader,
+            length: Int,
+            allowEndOfInput: Boolean,
+            sampleDataPart: Int
+        ): Int {
+            val read = input.read(scratch, 0, minOf(length, scratch.size))
+            if (read == C.RESULT_END_OF_INPUT && !allowEndOfInput) {
+                throw IOException("Unexpected EOF")
+            }
+            return read
+        }
+
+        override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
+            data.skipBytes(length)
+        }
+
+        override fun sampleMetadata(
+            timeUs: Long,
+            flags: Int,
+            size: Int,
+            offset: Int,
+            cryptoData: TrackOutput.CryptoData?
+        ) = Unit
+    }
+
+    private class SampleCollectingTrackOutput(
+        private val track: RemuxTrack,
+        private val onSample: (RemuxTrack, ByteArray, Int, Long, Int) -> Unit
+    ) : TrackOutput {
+        private val buffer = ExposedByteArrayOutputStream()
+        private val scratch = ByteArray(64 * 1024)
+
+        override fun format(format: Format) {
+            track.format = format
+        }
+
+        override fun sampleData(
+            input: DataReader,
+            length: Int,
+            allowEndOfInput: Boolean,
+            sampleDataPart: Int
+        ): Int {
+            val toRead = minOf(length, scratch.size)
+            val bytesRead = input.read(scratch, 0, toRead)
+            if (bytesRead == C.RESULT_END_OF_INPUT) {
+                if (allowEndOfInput) return C.RESULT_END_OF_INPUT
+                throw IOException("Unexpected EOF reading sample data")
+            }
+            if (sampleDataPart == TrackOutput.SAMPLE_DATA_PART_MAIN) {
+                buffer.write(scratch, 0, bytesRead)
+            }
+            return bytesRead
+        }
+
+        override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
+            if (sampleDataPart == TrackOutput.SAMPLE_DATA_PART_MAIN) {
+                var remaining = length
+                while (remaining > 0) {
+                    val chunk = minOf(remaining, scratch.size)
+                    data.readBytes(scratch, 0, chunk)
+                    buffer.write(scratch, 0, chunk)
+                    remaining -= chunk
+                }
+            } else {
+                data.skipBytes(length)
+            }
+        }
+
+        override fun sampleMetadata(
+            timeUs: Long,
+            flags: Int,
+            size: Int,
+            offset: Int,
+            cryptoData: TrackOutput.CryptoData?
+        ) {
+            val totalWritten = buffer.size()
+            val sampleLen = minOf(size, totalWritten)
+            val startOffset = (totalWritten - sampleLen - offset).coerceAtLeast(0)
+            if (sampleLen > 0) {
+                val sampleBytes = if (startOffset == 0) {
+                    buffer.backingArray()
+                } else {
+                    buffer.backingArray().copyOfRange(startOffset, startOffset + sampleLen)
+                }
+                onSample(track, sampleBytes, sampleLen, timeUs, flags)
+            }
+            buffer.reset()
+        }
+    }
+
+    private class ExposedByteArrayOutputStream : ByteArrayOutputStream(256 * 1024) {
+        fun backingArray(): ByteArray = buf
+    }
+}

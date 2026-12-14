@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -31,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -44,10 +46,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import me.zhanghai.android.files.imagecompress.ImageFormatDetector
+import me.zhanghai.android.files.videoedit.VideoFormatDetector
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -192,11 +198,42 @@ fun FileListSelectionAppBar(
             )
         },
         navigationIcon = {
-            IconButton(onClick = controller::clearSelectedFiles) {
-                Icon(
-                    painter = painterResource(R.drawable.close_icon_white_24dp),
-                    contentDescription = stringResource(R.string.close)
+            if (controller.canSelectAll) {
+                val allSelected = controller.areAllSelectableFilesSelected(selectedFiles)
+                val description = stringResource(
+                    if (allSelected) R.string.close else R.string.select_all
                 )
+                IconButton(
+                    onClick = {
+                        if (allSelected) {
+                            controller.clearSelectedFiles()
+                        } else {
+                            controller.selectAllFiles()
+                        }
+                    },
+                    modifier = Modifier.semantics { contentDescription = description }
+                ) {
+                    TriStateCheckbox(
+                        state = if (allSelected) {
+                            ToggleableState.On
+                        } else {
+                            ToggleableState.Indeterminate
+                        },
+                        onClick = null,
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = colors.content,
+                            uncheckedColor = colors.content,
+                            checkmarkColor = colors.container
+                        )
+                    )
+                }
+            } else {
+                IconButton(onClick = controller::clearSelectedFiles) {
+                    Icon(
+                        painter = painterResource(R.drawable.close_icon_white_24dp),
+                        contentDescription = stringResource(R.string.close)
+                    )
+                }
             }
         },
         actions = {
@@ -221,16 +258,6 @@ private fun PickSelectionActions(pickOptions: PickOptions, controller: FileListC
     } else {
         ActionButton(R.drawable.check_icon_white_24dp, stringResource(R.string.select)) {
             controller.pickSelectedFiles()
-        }
-    }
-    if (pickOptions.allowMultiple) {
-        OverflowMenu(controller.overflowMenuRequests) { dismiss ->
-            MenuItem(
-                R.drawable.select_all_icon_control_normal_24dp, stringResource(R.string.select_all)
-            ) {
-                dismiss()
-                controller.selectAllFiles()
-            }
         }
     }
 }
@@ -265,16 +292,15 @@ private fun SelectionActions(
             controller.confirmDeleteFiles(selectedFiles)
         }
     }
-    ActionButton(
-        R.drawable.select_all_icon_control_normal_24dp, stringResource(R.string.select_all)
-    ) {
-        controller.selectAllFiles()
-    }
     OverflowMenu(controller.overflowMenuRequests) { dismiss ->
         val canExtract = selectedFiles.all { it.isArchiveFile }
         val canArchive = !currentPath.fileSystem.isReadOnly
         val canCompressImages = !isAnyFileReadOnly && !areAllFilesArchivePaths &&
             ImageFormatDetector.canCompressSelection(selectedFiles)
+        val canEditVideo = !isAnyFileReadOnly && !areAllFilesArchivePaths &&
+            selectedFiles.size == 1 && VideoFormatDetector.isEditableVideo(selectedFiles.first())
+        val canMergeVideos = !isAnyFileReadOnly && !areAllFilesArchivePaths &&
+            VideoFormatDetector.canMergeSelection(selectedFiles)
         if (canExtract) {
             MenuItem(
                 R.drawable.extract_icon_control_normal_24dp,
@@ -302,7 +328,25 @@ private fun SelectionActions(
                 controller.showCompressImagesDialog(selectedFiles)
             }
         }
-        if (canExtract || canArchive || canCompressImages) {
+        if (canEditVideo) {
+            MenuItem(
+                R.drawable.video_edit_icon_control_normal_24dp,
+                stringResource(R.string.file_list_select_action_edit_video)
+            ) {
+                dismiss()
+                controller.editVideo(selectedFiles.first())
+            }
+        }
+        if (canMergeVideos) {
+            MenuItem(
+                R.drawable.video_merge_icon_control_normal_24dp,
+                stringResource(R.string.file_list_select_action_merge_videos)
+            ) {
+                dismiss()
+                controller.mergeVideos(selectedFiles)
+            }
+        }
+        if (canExtract || canArchive || canCompressImages || canEditVideo || canMergeVideos) {
             MenuDivider()
         }
         MenuItem(R.drawable.share_icon_control_normal_24dp, stringResource(R.string.share)) {

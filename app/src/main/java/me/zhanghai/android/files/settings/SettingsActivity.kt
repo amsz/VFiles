@@ -46,6 +46,7 @@ import me.zhanghai.android.files.ui.BottomSheetListPreference
 import me.zhanghai.android.files.ui.DialogListPreference
 import me.zhanghai.android.files.ui.Preference
 import me.zhanghai.android.files.ui.PreferenceCategory
+import me.zhanghai.android.files.videoedit.VideoQuality
 import java.nio.charset.Charset
 
 /** The settings opened from another app, like from the app info of the system settings. */
@@ -122,6 +123,7 @@ private fun SettingsScreen() {
             RootStrategyPreference()
             ArchiveFileNameEncodingPreference()
             OpenApkDefaultActionPreference()
+            VideoQualityPreference()
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
                 SettingSwitchPreference(
                     Settings.SHOW_PDF_THUMBNAIL_PRE_28,
@@ -310,5 +312,19 @@ private fun OpenApkDefaultActionPreference() {
         entryLabel = { entries[it.ordinal] },
         value = action,
         onValueChange = { Settings.OPEN_APK_DEFAULT_ACTION.putValue(it) }
+    )
+}
+
+@Composable
+private fun VideoQualityPreference() {
+    val quality by Settings.VIDEO_QUALITY.flow.collectAsState()
+    val entries = stringArrayResource(R.array.settings_video_quality_entries)
+    BottomSheetListPreference(
+        title = stringResource(R.string.settings_video_quality_title),
+        icon = painterResource(R.drawable.video_icon_white_24dp),
+        entries = VideoQuality.entries,
+        entryLabel = { entries[it.ordinal] },
+        value = quality,
+        onValueChange = { Settings.VIDEO_QUALITY.putValue(it) }
     )
 }

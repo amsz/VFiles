@@ -26,6 +26,7 @@ import me.zhanghai.android.files.provider.common.PosixUser
 import me.zhanghai.android.files.util.ForegroundNotificationManager
 import me.zhanghai.android.files.util.WakeWifiLock
 import me.zhanghai.android.files.util.removeFirst
+import me.zhanghai.android.files.videoedit.VideoEditRequest
 
 class FileJobService : Service() {
     private lateinit var wakeWifiLock: WakeWifiLock
@@ -151,6 +152,10 @@ class FileJobService : Service() {
             context: Context
         ) {
             startJob(CompressImagesFileJob(sources, options), context)
+        }
+
+        fun editVideo(request: VideoEditRequest, context: Context) {
+            startJob(VideoEditFileJob(request), context)
         }
 
         fun copy(sources: List<Path>, targetDirectory: Path, context: Context) {

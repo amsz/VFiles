@@ -38,7 +38,7 @@ android {
         //noinspection OldTargetApi
         targetSdk = 36
         versionCode = providers.of(MinutesSince2024::class) {}.get()
-        versionName = "3.0.0"
+        versionName = "3.1.0"
         resValue("string", "app_version", "$versionName ($versionCode)")
         buildConfigField(
             "String", "FILE_PROVIDIER_AUTHORITY", "APPLICATION_ID + \".file_provider\""
@@ -198,8 +198,10 @@ dependencies {
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.androidx.lifecycle.viewmodel)
+    implementation(libs.androidx.media3.effect)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
+    implementation(libs.androidx.media3.transformer)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.androidx.activity.compose)

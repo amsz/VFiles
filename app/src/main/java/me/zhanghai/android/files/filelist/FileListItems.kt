@@ -86,6 +86,7 @@ import me.zhanghai.android.files.ui.RoundedDropdownMenu
 import me.zhanghai.android.files.ui.cachedIconPainter
 import me.zhanghai.android.files.ui.ignoreClickKeyRepeat
 import me.zhanghai.android.files.ui.onMenuKey
+import me.zhanghai.android.files.videoedit.VideoFormatDetector
 
 /** What the menu of a file can do. */
 interface FileItemActions {
@@ -97,6 +98,7 @@ interface FileItemActions {
     fun extractFile(file: FileItem)
     fun showCreateArchiveDialog(file: FileItem)
     fun showCompressImagesDialog(file: FileItem)
+    fun editVideo(file: FileItem)
     fun shareFile(file: FileItem)
     fun copyPath(file: FileItem)
     fun addBookmark(file: FileItem)
@@ -649,6 +651,13 @@ private fun FileItemMenuItems(
             R.drawable.compress_image_icon_control_normal_24dp,
             stringResource(R.string.file_item_action_compress_images),
             actions::showCompressImagesDialog
+        )
+    }
+    if (!isReadOnly && !isArchivePath && VideoFormatDetector.isEditableVideo(file)) {
+        Item(
+            R.drawable.video_edit_icon_control_normal_24dp,
+            stringResource(R.string.file_item_action_edit_video),
+            actions::editVideo
         )
     }
     MenuDivider()

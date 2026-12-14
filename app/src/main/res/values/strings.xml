@@ -908,6 +908,12 @@
         <item>View contents</item>
         <item>Ask what to do</item>
     </string-array>
+    <string name="settings_video_quality_title">Video quality</string>
+    <string-array name="settings_video_quality_entries">
+        <item>High</item>
+        <item>Medium</item>
+        <item>Low</item>
+    </string-array>
     <string name="settings_show_pdf_thumbnail_pre_28_title">Show thumbnail for PDF documents</string>
     <string name="settings_show_pdf_thumbnail_pre_28_summary">Might make the app unstable on older versions of Android</string>
     <string name="settings_read_remote_files_for_thumbnail_title">Read remote files for thumbnail</string>
@@ -1021,4 +1027,50 @@
     <string name="image_compress_summary_partial">Compressed %1$d, skipped %2$d, saved %3$s</string>
     <string name="image_compress_summary_all_minimal">All images are already minimal</string>
     <string name="image_compress_summary_failed">Failed to compress images</string>
+
+    <string name="file_item_action_edit_video">Edit video</string>
+    <string name="file_list_select_action_edit_video">Edit video</string>
+    <string name="file_list_select_action_merge_videos">Merge videos</string>
+    <string name="video_edit_title">Edit video</string>
+    <string name="video_edit_action_export">Export</string>
+    <string name="video_edit_loading_metadata">Loading video info…</string>
+    <string name="video_edit_tab_trim">Trim</string>
+    <string name="video_edit_tab_rotate_flip">Rotate &amp; Flip</string>
+    <string name="video_edit_tab_crop">Crop</string>
+    <string name="video_trim_start_format">Start %1$s</string>
+    <string name="video_trim_end_format">End %1$s</string>
+    <string name="video_trim_duration_format">Duration %1$s</string>
+    <string name="video_trim_nudge_back_1s">-1s</string>
+    <string name="video_trim_nudge_forward_1s">+1s</string>
+    <string name="video_trim_mode_quick">Quick trim</string>
+    <string name="video_trim_mode_slow">Slow trim</string>
+    <string name="video_trim_mode_quick_summary">Lossless keyframe trim preserving original quality and HDR/Dolby colors (start aligns to nearest keyframe)</string>
+    <string name="video_rotate_left">Rotate 90° left</string>
+    <string name="video_rotate_right">Rotate 90° right</string>
+    <string name="video_rotate_left_short">Rotate left</string>
+    <string name="video_rotate_right_short">Rotate right</string>
+    <string name="video_flip_horizontal">Flip H</string>
+    <string name="video_flip_vertical">Flip V</string>
+    <string name="video_rotate_lossless_hint">Pure 90° rotation updates orientation metadata losslessly without re-encoding</string>
+    <string name="video_crop_output_size_format">Output: %1$d × %2$d</string>
+    <string name="video_crop_aspect_free">Free</string>
+    <string name="video_merge_title">Merge videos</string>
+    <string name="video_merge_subtitle_format">%1$d videos · %2$s</string>
+    <string name="video_merge_action_export">Merge videos</string>
+    <string name="video_merge_mode_quick">Quick merge</string>
+    <string name="video_merge_mode_slow">Slow merge</string>
+    <string name="video_merge_checking_fast_support">Checking fast merge compatibility…</string>
+    <string name="video_merge_mode_quick_summary">Parameters match: lossless fast merge preserves original quality and HDR/Dolby colors</string>
+    <string name="video_merge_fast_unsupported_not_mp4">Fast merge requires MP4/MOV clips; using slow re-encode merge</string>
+    <string name="video_merge_fast_unsupported_video_mismatch">Video codec, resolution, rotation, or color differs; using slow re-encode merge</string>
+    <string name="video_merge_fast_unsupported_audio_mismatch">Audio track parameters differ; using slow re-encode merge</string>
+    <string name="video_merge_fast_unsupported_generic">Clips are incompatible for fast merge; using slow re-encode merge</string>
+    <string name="video_merge_move_up">Move up</string>
+    <string name="video_merge_move_down">Move down</string>
+    <string name="file_job_video_trim_notification_title">Trimming video…</string>
+    <string name="file_job_video_rotate_notification_title">Rotating video…</string>
+    <string name="file_job_video_crop_notification_title">Cropping video…</string>
+    <string name="file_job_video_merge_notification_title">Merging videos…</string>
+    <string name="video_edit_summary_success">Saved %1$s (%2$s)</string>
+    <string name="video_edit_summary_failed">Failed to process video</string>
 </resources>

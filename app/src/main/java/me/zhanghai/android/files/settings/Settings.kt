@@ -24,6 +24,7 @@ import me.zhanghai.android.files.storage.Storage
 import me.zhanghai.android.files.storage.StorageVolumeCustomization
 import me.zhanghai.android.files.theme.custom.ThemeColor
 import me.zhanghai.android.files.theme.night.NightMode
+import me.zhanghai.android.files.videoedit.VideoQuality
 
 object Settings {
     val STORAGES: Setting<List<Storage>> =
@@ -223,5 +224,12 @@ object Settings {
         ParcelValueSetting(
             R.string.pref_key_image_compression_options,
             ImageCompressionOptions()
+        )
+
+    val VIDEO_QUALITY: Setting<VideoQuality> =
+        EnumSetting(
+            R.string.pref_key_video_quality,
+            R.string.pref_default_value_video_quality,
+            VideoQuality::class.java
         )
 }

@@ -53,6 +53,7 @@ import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.imagecompress.ImageCompressionOptions
+import me.zhanghai.android.files.videoedit.VideoEditorActivity
 import me.zhanghai.android.files.app.clipboardManager
 import me.zhanghai.android.files.compat.checkSelfPermissionCompat
 import me.zhanghai.android.files.file.FileItem
@@ -319,6 +320,11 @@ class FileListController(
             return pickOptions == null || pickOptions.allowMultiple
         }
 
+    fun areAllSelectableFilesSelected(selectedFiles: FileItemSet): Boolean {
+        val selectableFiles = displayedFiles.filter { isFileSelectable(it) }
+        return selectableFiles.isEmpty() || selectableFiles.all { it in selectedFiles }
+    }
+
     fun selectAllFiles() {
         val files = displayedFiles.filterTo(fileItemSetOf()) { isFileSelectable(it) }
         viewModel.selectFiles(files, true)
@@ -575,6 +581,18 @@ class FileListController(
 
     fun compressImages(files: FileItemSet, options: ImageCompressionOptions) {
         FileJobService.compressImages(makePathListForJob(files), options, activity)
+        viewModel.selectFiles(files, false)
+    }
+
+    override fun editVideo(file: FileItem) {
+        activity.startActivitySafe(VideoEditorActivity.createEditIntent(activity, file.path))
+        viewModel.selectFile(file, false)
+    }
+
+    fun mergeVideos(files: FileItemSet) {
+        val paths = makePathListForJob(files)
+        if (paths.size < 2) return
+        activity.startActivitySafe(VideoEditorActivity.createMergeIntent(activity, paths))
         viewModel.selectFiles(files, false)
     }
 
