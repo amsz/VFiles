@@ -12,6 +12,9 @@ import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.isVideo
 import me.zhanghai.android.files.util.ParcelableParceler
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -196,19 +199,70 @@ object VideoEditGeometry {
         return toEvenDimension(rawW) to toEvenDimension(rawH)
     }
 
-    fun resolveOutputFileName(
+    private val FILE_TIMESTAMP_FORMATTER: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.ROOT)
+
+    fun formatFileTimestamp(dateTime: LocalDateTime = LocalDateTime.now()): String =
+        dateTime.format(FILE_TIMESTAMP_FORMATTER)
+
+    /**
+     * Resolves the exported `.mp4` file name keeping the original stem (used for single-video edits
+     * after the original file has been renamed to its backup name).
+     */
+    fun resolveExportedOriginalFileName(
         sourceFileName: String,
-        suffix: String,
         exists: (String) -> Boolean
     ): String {
-        val dot = sourceFileName.lastIndexOf('.')
-        val stem = if (dot > 0) sourceFileName.substring(0, dot) else sourceFileName
-        val base = "${stem}_${suffix}"
-        var candidate = "$base.mp4"
+        val (stem, _) = splitFileName(sourceFileName)
+        return resolveUniqueFileName(stem, ".mp4", exists)
+    }
+
+    /**
+     * Resolves the backup file name `{stem}_{suffix}_{timestamp}.{originalExt}` for the original
+     * source file in single-video edits.
+     */
+    fun resolveBackupFileName(
+        sourceFileName: String,
+        suffix: String,
+        timestamp: String,
+        exists: (String) -> Boolean
+    ): String {
+        val (stem, extWithDot) = splitFileName(sourceFileName)
+        return resolveUniqueFileName("${stem}_${suffix}_${timestamp}", extWithDot, exists)
+    }
+
+    /**
+     * Resolves a new `.mp4` output file name `{stem}_{suffix}_{timestamp}.mp4` without modifying
+     * the original source file (used for multi-video merge).
+     */
+    fun resolveTimestampedOutputFileName(
+        sourceFileName: String,
+        suffix: String,
+        timestamp: String,
+        exists: (String) -> Boolean
+    ): String {
+        val (stem, _) = splitFileName(sourceFileName)
+        return resolveUniqueFileName("${stem}_${suffix}_${timestamp}", ".mp4", exists)
+    }
+
+    private fun splitFileName(fileName: String): Pair<String, String> {
+        val dot = fileName.lastIndexOf('.')
+        if (dot <= 0) return fileName to ""
+        val stem = fileName.substring(0, dot)
+        val extWithDot = if (dot < fileName.length - 1) fileName.substring(dot) else ""
+        return stem to extWithDot
+    }
+
+    private fun resolveUniqueFileName(
+        stem: String,
+        extWithDot: String,
+        exists: (String) -> Boolean
+    ): String {
+        var candidate = "$stem$extWithDot"
         if (!exists(candidate)) return candidate
         var index = 1
         while (true) {
-            candidate = "$base ($index).mp4"
+            candidate = "$stem ($index)$extWithDot"
             if (!exists(candidate)) return candidate
             index++
         }

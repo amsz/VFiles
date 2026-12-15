@@ -38,13 +38,25 @@ class VideoEditFileJob(
         val primarySource = request.primarySource
         val parent = primarySource.parent
             ?: throw IOException("Missing parent directory for $primarySource")
-        val primaryName = primarySource.fileName?.toString().orEmpty()
-        val outputName = VideoEditGeometry.resolveOutputFileName(
-            sourceFileName = primaryName.ifEmpty { "video.mp4" },
-            suffix = request.outputSuffix,
-            exists = { candidate -> parent.resolve(candidate).exists() }
-        )
-        val targetPath = parent.resolve(outputName)
+        val primaryName = primarySource.fileName?.toString().orEmpty().ifEmpty { "video.mp4" }
+        val isMerge = request is VideoEditRequest.Merge
+        val timestamp = VideoEditGeometry.formatFileTimestamp()
+        val displayOutputName = if (isMerge) {
+            VideoEditGeometry.resolveTimestampedOutputFileName(
+                sourceFileName = primaryName,
+                suffix = request.outputSuffix,
+                timestamp = timestamp,
+                exists = { candidate -> parent.resolve(candidate).exists() }
+            )
+        } else {
+            VideoEditGeometry.resolveExportedOriginalFileName(
+                sourceFileName = primaryName,
+                exists = { candidate ->
+                    !candidate.equals(primaryName, ignoreCase = true) &&
+                        parent.resolve(candidate).exists()
+                }
+            )
+        }
 
         val workDir = File(service.cacheDir, "video_edit_${System.nanoTime()}")
         if (!workDir.mkdirs() && !workDir.isDirectory) {
@@ -53,7 +65,7 @@ class VideoEditFileJob(
 
         val tempInputFiles = mutableListOf<File>()
         try {
-            postProgress(outputName, 0, indeterminate = true)
+            postProgress(displayOutputName, 0, indeterminate = true)
 
             val localInputs = sourcePaths.mapIndexed { index, path ->
                 throwIfInterrupted()
@@ -90,14 +102,34 @@ class VideoEditFileJob(
                     ) {
                         lastNotifiedProgress = progress
                         lastNotifyTime = now
-                        postProgress(outputName, progress, indeterminate = false)
+                        postProgress(displayOutputName, progress, indeterminate = false)
                     }
                 }
             )
 
             throwIfInterrupted()
-            postProgress(outputName, 100, indeterminate = false)
-            writeResultToTarget(tempOutput, parent, targetPath, outputName)
+            postProgress(displayOutputName, 100, indeterminate = false)
+            if (isMerge) {
+                val mergeOutputName = VideoEditGeometry.resolveTimestampedOutputFileName(
+                    sourceFileName = primaryName,
+                    suffix = request.outputSuffix,
+                    timestamp = timestamp,
+                    exists = { candidate -> parent.resolve(candidate).exists() }
+                )
+                writeResultToTarget(tempOutput, parent, mergeOutputName, backupSource = null)
+            } else {
+                writeResultToTarget(
+                    localOutput = tempOutput,
+                    parent = parent,
+                    tempNameHint = displayOutputName,
+                    backupSource = BackupSourceSpec(
+                        sourcePath = primarySource,
+                        sourceFileName = primaryName,
+                        suffix = request.outputSuffix,
+                        timestamp = timestamp
+                    )
+                )
+            }
         } catch (e: InterruptedIOException) {
             throw e
         } catch (e: Exception) {
@@ -109,14 +141,21 @@ class VideoEditFileJob(
         }
     }
 
+    private data class BackupSourceSpec(
+        val sourcePath: Path,
+        val sourceFileName: String,
+        val suffix: String,
+        val timestamp: String
+    )
+
     @Throws(IOException::class)
     private fun writeResultToTarget(
         localOutput: File,
         parent: Path,
-        targetPath: Path,
-        outputName: String
+        tempNameHint: String,
+        backupSource: BackupSourceSpec?
     ) {
-        val tempTarget = parent.resolve(".${outputName}.vfiles_tmp_${System.nanoTime()}")
+        val tempTarget = parent.resolve(".${tempNameHint}.vfiles_tmp_${System.nanoTime()}")
         try {
             tempTarget.newOutputStream(
                 StandardOpenOption.CREATE_NEW,
@@ -126,9 +165,49 @@ class VideoEditFileJob(
                     input.copyTo(out)
                 }
             }
+
+            var movedBackupPath: Path? = null
             try {
-                tempTarget.moveTo(targetPath, StandardCopyOption.REPLACE_EXISTING)
-            } catch (_: IOException) {
+                val targetName = if (backupSource != null) {
+                    val backupName = VideoEditGeometry.resolveBackupFileName(
+                        sourceFileName = backupSource.sourceFileName,
+                        suffix = backupSource.suffix,
+                        timestamp = backupSource.timestamp,
+                        exists = { candidate -> parent.resolve(candidate).exists() }
+                    )
+                    val backupPath = parent.resolve(backupName)
+                    backupSource.sourcePath.moveTo(backupPath)
+                    movedBackupPath = backupPath
+                    VideoEditGeometry.resolveExportedOriginalFileName(
+                        sourceFileName = backupSource.sourceFileName,
+                        exists = { candidate -> parent.resolve(candidate).exists() }
+                    )
+                } else {
+                    tempNameHint
+                }
+                val targetPath = parent.resolve(targetName)
+                moveOrWriteTarget(localOutput, tempTarget, targetPath)
+            } catch (e: IOException) {
+                if (movedBackupPath != null && backupSource != null) {
+                    runCatching { movedBackupPath.moveTo(backupSource.sourcePath) }
+                }
+                throw e
+            }
+        } finally {
+            runCatching { tempTarget.deleteIfExists() }
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun moveOrWriteTarget(
+        localOutput: File,
+        tempTarget: Path,
+        targetPath: Path
+    ) {
+        try {
+            tempTarget.moveTo(targetPath, StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: IOException) {
+            try {
                 targetPath.newOutputStream(
                     StandardOpenOption.CREATE,
                     StandardOpenOption.TRUNCATE_EXISTING,
@@ -138,9 +217,10 @@ class VideoEditFileJob(
                         input.copyTo(out)
                     }
                 }
+            } catch (e: IOException) {
+                runCatching { targetPath.deleteIfExists() }
+                throw e
             }
-        } finally {
-            runCatching { tempTarget.deleteIfExists() }
         }
     }
 

@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDateTime
 
 class VideoEditSpecTest {
 
@@ -91,9 +92,51 @@ class VideoEditSpecTest {
         assertEquals(0, h % 2)
         assertTrue(w >= 16 && h >= 16)
 
-        val existing = setOf("clip_trimmed.mp4", "clip_trimmed (1).mp4")
-        val resolved = VideoEditGeometry.resolveOutputFileName("clip.mkv", "trimmed") { it in existing }
-        assertEquals("clip_trimmed (2).mp4", resolved)
+        assertEquals("20261215_084508", VideoEditGeometry.formatFileTimestamp(LocalDateTime.of(2026, 12, 15, 8, 45, 8)))
+
+        assertEquals(
+            "clip.mp4",
+            VideoEditGeometry.resolveExportedOriginalFileName("clip.mp4") { false }
+        )
+        assertEquals(
+            "clip (1).mp4",
+            VideoEditGeometry.resolveExportedOriginalFileName("clip.mkv") { it == "clip.mp4" }
+        )
+        assertEquals(
+            "clip.mp4",
+            VideoEditGeometry.resolveExportedOriginalFileName("clip") { false }
+        )
+
+        val backupExisting = setOf("clip_trimmed_20261215_084508.mov")
+        assertEquals(
+            "clip_trimmed_20261215_084508 (1).mov",
+            VideoEditGeometry.resolveBackupFileName(
+                "clip.mov",
+                "trimmed",
+                "20261215_084508"
+            ) { it in backupExisting }
+        )
+        assertEquals(
+            "clip_cropped_20261215_084508",
+            VideoEditGeometry.resolveBackupFileName(
+                "clip",
+                "cropped",
+                "20261215_084508"
+            ) { false }
+        )
+
+        val mergeExisting = setOf(
+            "clip_merged_20261215_084508.mp4",
+            "clip_merged_20261215_084508 (1).mp4"
+        )
+        assertEquals(
+            "clip_merged_20261215_084508 (2).mp4",
+            VideoEditGeometry.resolveTimestampedOutputFileName(
+                "clip.mkv",
+                "merged",
+                "20261215_084508"
+            ) { it in mergeExisting }
+        )
     }
 
     @Test
