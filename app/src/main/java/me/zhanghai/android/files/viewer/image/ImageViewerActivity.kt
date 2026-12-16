@@ -362,12 +362,24 @@ private fun ImageViewerScreen(initialPaths: List<Path>, initialPosition: Int) {
                     try {
                         val restoredPaths = TrashManager.restoreAndGetPaths(state.items)
                         if (restoredPaths.isNotEmpty()) {
-                            val insertIndex = state.restoreIndex.coerceIn(0, paths.size)
-                            val updatedPaths = paths.toMutableList().apply {
-                                addAll(insertIndex, restoredPaths)
+                            val currentPaths = pathList.paths
+                            val pathsToInsert = restoredPaths.filter { it !in currentPaths }
+                            if (pathsToInsert.isNotEmpty()) {
+                                val currentViewingPath = if (currentPaths.isNotEmpty()) {
+                                    currentPaths[pagerState.currentPage.coerceIn(currentPaths.indices)]
+                                } else {
+                                    null
+                                }
+                                val insertIndex = state.restoreIndex.coerceIn(0, currentPaths.size)
+                                val updatedPaths = currentPaths.toMutableList().apply {
+                                    addAll(insertIndex, pathsToInsert)
+                                }
+                                val targetPage = currentViewingPath
+                                    ?.let { updatedPaths.indexOf(it).takeIf { index -> index >= 0 } }
+                                    ?: insertIndex
+                                pendingPageAfterDelete = targetPage
+                                pathList = PathList(updatedPaths)
                             }
-                            pendingPageAfterDelete = insertIndex
-                            pathList = PathList(updatedPaths)
                         }
                     } catch (e: IOException) {
                         e.printStackTrace()

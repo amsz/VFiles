@@ -21,6 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.net.URI
 
 @RunWith(RobolectricTestRunner::class)
 class TrashManagerTest {
@@ -138,5 +139,25 @@ class TrashManagerTest {
         assertEquals(moved.id, listed.single().id)
         assertFalse(staleMeta.exists())
         assertTrue("Valid trashed file must remain intact", File(moved.trashedPath).exists())
+    }
+
+    @Test
+    fun restoreAndGetPathsHandlesNonAsciiAndSpecialCharacters() = runBlocking {
+        val photo = File(testDir, "微信照片 #1.jpg").apply { writeText("img-bytes") }
+        val photoPath = if (File.separatorChar == '/') {
+            Paths.get(photo.absolutePath)
+        } else {
+            Paths.get(URI.create(photo.toURI().toASCIIString()))
+        }
+
+        val moved = TrashManager.moveToTrash(listOf(photoPath))
+        assertEquals(1, moved.size)
+        assertFalse(photo.exists())
+
+        val restored = TrashManager.restoreAndGetPaths(moved)
+        assertEquals(1, restored.size)
+        assertEquals(photoPath, restored.single())
+        assertTrue(photo.exists())
+        assertEquals("img-bytes", photo.readText())
     }
 }
