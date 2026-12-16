@@ -70,6 +70,8 @@
     <string name="notification_channel_background_activity_start_description">Take actions while app is in the background</string>
     <string name="notification_channel_file_job_name">File operations</string>
     <string name="notification_channel_file_job_description">Display and control file operations</string>
+    <string name="notification_channel_video_edit_result_name">Video edit results</string>
+    <string name="notification_channel_video_edit_result_description">Show completion and failure notifications for video editing</string>
     <string name="notification_channel_ftp_server_name">FTP server</string>
     <string name="notification_channel_ftp_server_description">Display and control the FTP server</string>
 
@@ -1073,4 +1075,7 @@
     <string name="file_job_video_merge_notification_title">Merging videos…</string>
     <string name="video_edit_summary_success">Saved %1$s (%2$s)</string>
     <string name="video_edit_summary_failed">Failed to process video</string>
+    <string name="file_job_starting_notification_title">Preparing task…</string>
+    <string name="video_edit_result_success_title">Video exported</string>
+    <string name="video_edit_result_failed_format">%1$s: %2$s</string>
 </resources>

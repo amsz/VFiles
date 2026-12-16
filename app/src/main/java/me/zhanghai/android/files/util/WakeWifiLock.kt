@@ -21,18 +21,29 @@ class WakeWifiLock(tag: String) {
         wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, tag)
             .apply { setReferenceCounted(false) }
 
-    var isAcquired: Boolean = false
+    private var isWakeAcquired: Boolean = false
+    private var isWifiAcquired: Boolean = false
+
+    var isAcquired: Boolean
+        get() = isWakeAcquired
         set(value) {
-            if (field == value) {
-                return
-            }
-            if (value) {
-                wakeLock.acquire()
-                wifiLock.acquire()
-            } else {
-                wifiLock.release()
-                wakeLock.release()
-            }
-            field = value
+            setAcquired(wake = value, wifi = value)
         }
+
+    fun setAcquired(wake: Boolean, wifi: Boolean = wake) {
+        if (wake && !isWakeAcquired) {
+            wakeLock.acquire()
+            isWakeAcquired = true
+        } else if (!wake && isWakeAcquired) {
+            wakeLock.release()
+            isWakeAcquired = false
+        }
+        if (wifi && !isWifiAcquired) {
+            wifiLock.acquire()
+            isWifiAcquired = true
+        } else if (!wifi && isWifiAcquired) {
+            wifiLock.release()
+            isWifiAcquired = false
+        }
+    }
 }

@@ -13,6 +13,10 @@ import java.util.Random
 abstract class FileJob {
     val id = Random().nextInt()
 
+    open val isMediaProcessing: Boolean get() = false
+
+    open val needsWifiLock: Boolean get() = true
+
     internal lateinit var service: FileJobService
         private set
 

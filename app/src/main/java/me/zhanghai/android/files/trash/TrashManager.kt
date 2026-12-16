@@ -24,6 +24,7 @@ import me.zhanghai.android.files.util.isMounted
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.net.URI
 import java.util.UUID
 
 data class TrashItem(
@@ -297,7 +298,12 @@ object TrashManager {
                         val target = createUniqueTarget(original)
                         moveFileOrDirectory(trashed, target)
                         notifyMediaScannerRestored(target)
-                        restoredPaths.add(Paths.get(target.toURI()))
+                        val restoredPath = if (File.separatorChar == '/') {
+                            Paths.get(target.absolutePath)
+                        } else {
+                            Paths.get(URI.create(target.toURI().toASCIIString()))
+                        }
+                        restoredPaths.add(restoredPath)
                     }
                     cleanupMetadata(item)
                 }

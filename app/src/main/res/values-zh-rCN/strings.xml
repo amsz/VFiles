@@ -63,6 +63,8 @@
     <string name="notification_channel_background_activity_start_description">在应用处于后台期间采取动作</string>
     <string name="notification_channel_file_job_name">文件操作</string>
     <string name="notification_channel_file_job_description">显示和控制文件操作</string>
+    <string name="notification_channel_video_edit_result_name">视频编辑结果</string>
+    <string name="notification_channel_video_edit_result_description">显示视频编辑与合并的完成或失败通知</string>
     <string name="notification_channel_ftp_server_name">FTP 服务器</string>
     <string name="notification_channel_ftp_server_description">显示和控制 FTP 服务器</string>
 
@@ -900,4 +902,7 @@
     <string name="file_job_video_merge_notification_title">正在合并视频…</string>
     <string name="video_edit_summary_success">已保存 %1$s（%2$s）</string>
     <string name="video_edit_summary_failed">视频处理失败</string>
+    <string name="file_job_starting_notification_title">正在准备任务…</string>
+    <string name="video_edit_result_success_title">视频导出完成</string>
+    <string name="video_edit_result_failed_format">%1$s：%2$s</string>
 </resources>

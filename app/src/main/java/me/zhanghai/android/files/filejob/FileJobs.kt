@@ -149,7 +149,7 @@ internal fun FileJob.postNotification(
             )
         }
     }.build()
-    service.notificationManager.notify(id, notification)
+    service.notifyJob(id, notification)
     FileJobProgresses.update(id, title, text, max, progress, indeterminate)
 }
 

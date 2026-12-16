@@ -11,7 +11,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import me.zhanghai.android.files.BuildConfig
 import me.zhanghai.android.files.coil.initializeCoil
+import me.zhanghai.android.files.filejob.FileJobTempCleanup
 import me.zhanghai.android.files.filejob.fileJobNotificationTemplate
+import me.zhanghai.android.files.filejob.videoEditResultNotificationTemplate
 import me.zhanghai.android.files.ftpserver.ftpServerServiceNotificationTemplate
 import me.zhanghai.android.files.hiddenapi.HiddenApi
 import me.zhanghai.android.files.provider.FileSystemProviders
@@ -34,7 +36,8 @@ val appInitializers = listOf(
     ::initializeFileSystemProviders,
     ::upgradeApp,
     ::initializeStateObjects,
-    ::createNotificationChannels
+    ::createNotificationChannels,
+    ::cleanupOrphanedTempFiles
 )
 
 private fun disableHiddenApiChecks() {
@@ -77,7 +80,14 @@ private fun createNotificationChannels() {
         listOf(
             backgroundActivityStartNotificationTemplate.channelTemplate,
             fileJobNotificationTemplate.channelTemplate,
+            videoEditResultNotificationTemplate.channelTemplate,
             ftpServerServiceNotificationTemplate.channelTemplate
         ).map { it.create(application) }
     )
+}
+
+private fun cleanupOrphanedTempFiles() {
+    applicationScope.launch(Dispatchers.IO) {
+        FileJobTempCleanup.cleanupOrphaned(application.cacheDir)
+    }
 }

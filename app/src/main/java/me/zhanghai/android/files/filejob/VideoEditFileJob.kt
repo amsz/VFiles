@@ -5,12 +5,19 @@
 
 package me.zhanghai.android.files.filejob
 
+import android.annotation.SuppressLint
+import android.app.PendingIntent
 import android.widget.Toast
+import androidx.core.app.NotificationCompat
 import java8.nio.file.Path
 import java8.nio.file.StandardCopyOption
 import java8.nio.file.StandardOpenOption
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.app.NotificationIds
 import me.zhanghai.android.files.app.mainExecutor
+import me.zhanghai.android.files.app.notificationManager
+import me.zhanghai.android.files.file.asFileSize
+import me.zhanghai.android.files.filelist.FileListActivity
 import me.zhanghai.android.files.provider.common.deleteIfExists
 import me.zhanghai.android.files.provider.common.exists
 import me.zhanghai.android.files.provider.common.moveTo
@@ -28,6 +35,14 @@ import java.io.InterruptedIOException
 class VideoEditFileJob(
     private val request: VideoEditRequest
 ) : FileJob() {
+
+    override val isMediaProcessing: Boolean get() = true
+
+    override val needsWifiLock: Boolean
+        get() = when (request) {
+            is VideoEditRequest.Merge -> request.sources.any { !it.isLinuxPath }
+            else -> !request.primarySource.isLinuxPath
+        }
 
     @Throws(IOException::class)
     override fun run() {
@@ -109,7 +124,7 @@ class VideoEditFileJob(
 
             throwIfInterrupted()
             postProgress(displayOutputName, 100, indeterminate = false)
-            if (isMerge) {
+            val (finalOutputName, finalSizeBytes) = if (isMerge) {
                 val mergeOutputName = VideoEditGeometry.resolveTimestampedOutputFileName(
                     sourceFileName = primaryName,
                     suffix = request.outputSuffix,
@@ -130,10 +145,25 @@ class VideoEditFileJob(
                     )
                 )
             }
+            val sizeText = finalSizeBytes.asFileSize().formatHumanReadable(service)
+            val summary = getString(R.string.video_edit_summary_success, finalOutputName, sizeText)
+            postResultNotification(
+                title = getString(R.string.video_edit_result_success_title),
+                text = summary,
+                parent = parent,
+                isError = false
+            )
         } catch (e: InterruptedIOException) {
             throw e
         } catch (e: Exception) {
             e.printStackTrace()
+            val reason = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            postResultNotification(
+                title = getString(R.string.video_edit_summary_failed),
+                text = getString(R.string.video_edit_result_failed_format, displayOutputName, reason),
+                parent = parent,
+                isError = true
+            )
             showToastOnMain(getString(R.string.video_edit_summary_failed))
         } finally {
             tempInputFiles.forEach { runCatching { it.delete() } }
@@ -154,8 +184,9 @@ class VideoEditFileJob(
         parent: Path,
         tempNameHint: String,
         backupSource: BackupSourceSpec?
-    ) {
+    ): Pair<String, Long> {
         val tempTarget = parent.resolve(".${tempNameHint}.vfiles_tmp_${System.nanoTime()}")
+        FileJobTempCleanup.registerTempFile(tempTarget)
         try {
             tempTarget.newOutputStream(
                 StandardOpenOption.CREATE_NEW,
@@ -187,6 +218,7 @@ class VideoEditFileJob(
                 }
                 val targetPath = parent.resolve(targetName)
                 moveOrWriteTarget(localOutput, tempTarget, targetPath)
+                return targetName to localOutput.length()
             } catch (e: IOException) {
                 if (movedBackupPath != null && backupSource != null) {
                     runCatching { movedBackupPath.moveTo(backupSource.sourcePath) }
@@ -195,6 +227,7 @@ class VideoEditFileJob(
             }
         } finally {
             runCatching { tempTarget.deleteIfExists() }
+            FileJobTempCleanup.unregisterTempFile(tempTarget)
         }
     }
 
@@ -241,6 +274,31 @@ class VideoEditFileJob(
             indeterminate = indeterminate,
             showCancel = true
         )
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun postResultNotification(
+        title: String,
+        text: String,
+        parent: Path,
+        isError: Boolean
+    ) {
+        val notificationId = NotificationIds.nextVideoEditResultId()
+        val builder = videoEditResultNotificationTemplate.createBuilder(service)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+        if (!isError) {
+            val intent = FileListActivity.createViewIntent(parent)
+            val pendingIntent = PendingIntent.getActivity(
+                service,
+                notificationId,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.setContentIntent(pendingIntent)
+        }
+        notificationManager.notify(notificationId, builder.build())
     }
 
     private fun showToastOnMain(message: String) {
