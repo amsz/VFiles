@@ -8,6 +8,7 @@ package me.zhanghai.android.files.settings
 import android.icu.text.ListFormatter
 import android.os.Build
 import android.text.TextUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -34,9 +35,14 @@ import me.zhanghai.android.files.app.AppActivity
 import me.zhanghai.android.files.app.Destination
 import me.zhanghai.android.files.app.LocalNavigator
 import me.zhanghai.android.files.filejob.FileJobService
+import me.zhanghai.android.files.filelist.FileListActivity
 import me.zhanghai.android.files.filelist.OpenApkDefaultAction
+import me.zhanghai.android.files.filelist.toUserFriendlyString
+import me.zhanghai.android.files.navigation.NavigationRootMap
 import me.zhanghai.android.files.navigation.StandardDirectories
+import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.provider.root.RootStrategy
+import me.zhanghai.android.files.util.showToast
 import me.zhanghai.android.files.storage.StorageListDestination
 import me.zhanghai.android.files.theme.custom.LauncherIconPreferences
 import me.zhanghai.android.files.theme.custom.ThemeColorPreference
@@ -124,6 +130,7 @@ private fun SettingsScreen() {
             ArchiveFileNameEncodingPreference()
             OpenApkDefaultActionPreference()
             VideoQualityPreference()
+            RemoteVideoExportDirectoryPreference()
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
                 SettingSwitchPreference(
                     Settings.SHOW_PDF_THUMBNAIL_PRE_28,
@@ -326,5 +333,30 @@ private fun VideoQualityPreference() {
         entryLabel = { entries[it.ordinal] },
         value = quality,
         onValueChange = { Settings.VIDEO_QUALITY.putValue(it) }
+    )
+}
+
+@Composable
+private fun RemoteVideoExportDirectoryPreference() {
+    val context = LocalContext.current
+    val path by Settings.REMOTE_VIDEO_EXPORT_DIRECTORY.flow.collectAsState()
+    val navigationRoots by NavigationRootMap.flow.collectAsState()
+    val launcher = rememberLauncherForActivityResult(FileListActivity.OpenDirectoryContract()) { picked ->
+        if (picked != null) {
+            if (picked.isLinuxPath) {
+                Settings.REMOTE_VIDEO_EXPORT_DIRECTORY.putValue(picked)
+            } else {
+                context.showToast(R.string.video_edit_export_directory_local_only)
+            }
+        }
+    }
+    val initialDir = path.takeIf { it.isLinuxPath && it.toFile().isDirectory }
+        ?: path.parent?.takeIf { it.isLinuxPath && it.toFile().isDirectory }
+        ?: Settings.FILE_LIST_DEFAULT_DIRECTORY.value
+    Preference(
+        title = stringResource(R.string.settings_remote_video_export_directory_title),
+        summary = navigationRoots[path]?.getName(context) ?: path.toUserFriendlyString(),
+        icon = painterResource(R.drawable.directory_icon_white_24dp),
+        onClick = { launcher.launch(initialDir) }
     )
 }

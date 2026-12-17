@@ -73,6 +73,43 @@ object Mp4LosslessRemuxer {
         val durationUs: Long
     )
 
+    private data class RemuxInput(
+        val uri: Uri,
+        val knownLength: Long,
+        val openDataSource: () -> DataSource,
+        val releaseDataSource: (DataSource) -> Unit
+    )
+
+    private fun inputFromFile(file: File): RemuxInput = RemuxInput(
+        uri = Uri.fromFile(file),
+        knownLength = file.length(),
+        openDataSource = { FileDataSource() },
+        releaseDataSource = { runCatching { it.close() } }
+    )
+
+    private fun inputFromPath(path: Path): RemuxInput {
+        if (path.isLinuxPath) {
+            return inputFromFile(path.toFile())
+        }
+        return RemuxInput(
+            uri = Uri.parse("vfiles-stream://path/${System.identityHashCode(path)}"),
+            knownLength = C.LENGTH_UNSET.toLong(),
+            openDataSource = {
+                PathSeekableDataSource(
+                    path = path,
+                    keepChannelOpenOnClose = true
+                )
+            },
+            releaseDataSource = { ds ->
+                if (ds is PathSeekableDataSource) {
+                    ds.release()
+                } else {
+                    runCatching { ds.close() }
+                }
+            }
+        )
+    }
+
     fun checkFastMergeSupport(context: Context, paths: List<Path>): FastMergeCheckResult {
         if (paths.size < 2) {
             return FastMergeCheckResult(false, FastMergeIncompatibleReason.TOO_FEW_CLIPS)
@@ -80,17 +117,25 @@ object Mp4LosslessRemuxer {
         val headers = ArrayList<Mp4TrackHeaderInfo>(paths.size)
         for (path in paths) {
             val header = try {
-                if (path.isLinuxPath) {
-                    val file = path.toFile()
-                    readHeader(Uri.fromFile(file), file.length()) { FileDataSource() }
-                } else {
-                    val uri = path.fileProviderUri
-                    readHeader(uri, C.LENGTH_UNSET.toLong()) { ContentDataSource(context) }
-                }
+                readHeader(inputFromPath(path))
             } catch (_: NotMp4Exception) {
                 return FastMergeCheckResult(false, FastMergeIncompatibleReason.NOT_MP4)
             } catch (_: Exception) {
-                return FastMergeCheckResult(false, FastMergeIncompatibleReason.INSPECT_FAILED)
+                try {
+                    val uri = path.fileProviderUri
+                    readHeader(
+                        RemuxInput(
+                            uri = uri,
+                            knownLength = C.LENGTH_UNSET.toLong(),
+                            openDataSource = { ContentDataSource(context) },
+                            releaseDataSource = { runCatching { it.close() } }
+                        )
+                    )
+                } catch (_: NotMp4Exception) {
+                    return FastMergeCheckResult(false, FastMergeIncompatibleReason.NOT_MP4)
+                } catch (_: Exception) {
+                    return FastMergeCheckResult(false, FastMergeIncompatibleReason.INSPECT_FAILED)
+                }
             }
             headers.add(header)
         }
@@ -104,7 +149,7 @@ object Mp4LosslessRemuxer {
         val headers = ArrayList<Mp4TrackHeaderInfo>(files.size)
         for (file in files) {
             val header = try {
-                readHeader(Uri.fromFile(file), file.length()) { FileDataSource() }
+                readHeader(inputFromFile(file))
             } catch (_: NotMp4Exception) {
                 return FastMergeCheckResult(false, FastMergeIncompatibleReason.NOT_MP4)
             } catch (_: Exception) {
@@ -117,6 +162,24 @@ object Mp4LosslessRemuxer {
 
     @Throws(IOException::class)
     fun trimLossless(
+        inputPath: Path,
+        outputFile: File,
+        startMs: Long,
+        endMs: Long,
+        onProgress: (Int) -> Unit
+    ) {
+        remuxSingle(
+            input = inputFromPath(inputPath),
+            outputFile = outputFile,
+            startUs = startMs.coerceAtLeast(0L) * 1000L,
+            endUs = endMs.coerceAtLeast(startMs + 100L) * 1000L,
+            deltaRotationClockwise = 0,
+            onProgress = onProgress
+        )
+    }
+
+    @Throws(IOException::class)
+    fun trimLossless(
         inputFile: File,
         outputFile: File,
         startMs: Long,
@@ -124,11 +187,28 @@ object Mp4LosslessRemuxer {
         onProgress: (Int) -> Unit
     ) {
         remuxSingle(
-            inputFile = inputFile,
+            input = inputFromFile(inputFile),
             outputFile = outputFile,
             startUs = startMs.coerceAtLeast(0L) * 1000L,
             endUs = endMs.coerceAtLeast(startMs + 100L) * 1000L,
             deltaRotationClockwise = 0,
+            onProgress = onProgress
+        )
+    }
+
+    @Throws(IOException::class)
+    fun rotateLossless(
+        inputPath: Path,
+        outputFile: File,
+        deltaRotationClockwise: Int,
+        onProgress: (Int) -> Unit
+    ) {
+        remuxSingle(
+            input = inputFromPath(inputPath),
+            outputFile = outputFile,
+            startUs = 0L,
+            endUs = Long.MAX_VALUE,
+            deltaRotationClockwise = ((deltaRotationClockwise % 360) + 360) % 360,
             onProgress = onProgress
         )
     }
@@ -141,7 +221,7 @@ object Mp4LosslessRemuxer {
         onProgress: (Int) -> Unit
     ) {
         remuxSingle(
-            inputFile = inputFile,
+            input = inputFromFile(inputFile),
             outputFile = outputFile,
             startUs = 0L,
             endUs = Long.MAX_VALUE,
@@ -150,19 +230,38 @@ object Mp4LosslessRemuxer {
         )
     }
 
+    @JvmName("mergeLosslessPaths")
+    @Throws(IOException::class)
+    fun mergeLossless(
+        inputPaths: List<Path>,
+        outputFile: File,
+        onProgress: (Int) -> Unit
+    ) {
+        mergeLosslessInputs(inputPaths.map { inputFromPath(it) }, outputFile, onProgress)
+    }
+
     @Throws(IOException::class)
     fun mergeLossless(
         inputFiles: List<File>,
         outputFile: File,
         onProgress: (Int) -> Unit
     ) {
-        val check = checkFastMergeSupport(inputFiles)
+        mergeLosslessInputs(inputFiles.map { inputFromFile(it) }, outputFile, onProgress)
+    }
+
+    @Throws(IOException::class)
+    private fun mergeLosslessInputs(
+        inputs: List<RemuxInput>,
+        outputFile: File,
+        onProgress: (Int) -> Unit
+    ) {
+        if (inputs.size < 2) {
+            throw IOException("Inputs are not compatible for lossless merge: ${FastMergeIncompatibleReason.TOO_FEW_CLIPS}")
+        }
+        val headers = inputs.map { readHeader(it) }
+        val check = checkHeadersCompatible(headers)
         if (!check.supported) {
             throw IOException("Inputs are not compatible for lossless merge: ${check.reason}")
-        }
-
-        val headers = inputFiles.map { file ->
-            readHeader(Uri.fromFile(file), file.length()) { FileDataSource() }
         }
         val first = headers.first()
         val totalDurationUs = headers.sumOf { it.durationUs.coerceAtLeast(0L) }
@@ -191,12 +290,12 @@ object Mp4LosslessRemuxer {
             var lastAudioWrittenPtsUs = C.TIME_UNSET
             var lastProgress = -1
 
-            for (clipIndex in inputFiles.indices) {
+            for (clipIndex in inputs.indices) {
                 throwIfInterrupted()
-                val clipFile = inputFiles[clipIndex]
+                val clipInput = inputs[clipIndex]
                 val clipHeader = headers[clipIndex]
                 val clipResult = appendClipSamples(
-                    inputFile = clipFile,
+                    input = clipInput,
                     muxer = localMuxer,
                     muxerVideoTrackId = muxerVideoTrackId,
                     muxerAudioTrackId = muxerAudioTrackId,
@@ -245,7 +344,7 @@ object Mp4LosslessRemuxer {
 
     @Throws(IOException::class)
     private fun appendClipSamples(
-        inputFile: File,
+        input: RemuxInput,
         muxer: Mp4Muxer,
         muxerVideoTrackId: Int,
         muxerAudioTrackId: Int,
@@ -253,14 +352,13 @@ object Mp4LosslessRemuxer {
         initialLastAudioPtsUs: Long,
         onVideoPtsWritten: (Long) -> Unit
     ): AppendClipResult {
-        val fileLength = inputFile.length()
-        if (fileLength <= 0L) throw IOException("Empty clip file")
-
         val extractor = Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED, 0)
-        val dataSource = FileDataSource()
+        val dataSource = input.openDataSource()
         try {
-            val uri = Uri.fromFile(inputFile)
-            dataSource.open(DataSpec(uri))
+            val uri = input.uri
+            val openedLength = dataSource.open(DataSpec(uri))
+            val fileLength = if (input.knownLength > 0L) input.knownLength else openedLength
+            if (fileLength == 0L) throw IOException("Empty clip file")
             var extractorInput = DefaultExtractorInput(dataSource, 0L, fileLength)
             if (!extractor.sniff(extractorInput)) {
                 throw NotMp4Exception("Clip is not an MP4/MOV container")
@@ -412,7 +510,7 @@ object Mp4LosslessRemuxer {
 
             val videoTrack = tracks.values.firstOrNull { it.trackType == C.TRACK_TYPE_VIDEO }
             if (videoTrack == null || videoTrack.writtenSamples <= 0) {
-                throw IOException("No video samples written for clip ${inputFile.name}")
+                throw IOException("No video samples written for clip ${input.uri}")
             }
 
             val videoEndUs = maxVideoRelativePtsUs + lastVideoFrameDurationUs
@@ -428,30 +526,29 @@ object Mp4LosslessRemuxer {
             )
         } finally {
             runCatching { extractor.release() }
-            runCatching { dataSource.close() }
+            input.releaseDataSource(dataSource)
         }
     }
 
     @Throws(IOException::class)
     private fun remuxSingle(
-        inputFile: File,
+        input: RemuxInput,
         outputFile: File,
         startUs: Long,
         endUs: Long,
         deltaRotationClockwise: Int,
         onProgress: (Int) -> Unit
     ) {
-        val fileLength = inputFile.length()
-        if (fileLength <= 0L) throw IOException("Empty input file")
-
         val extractor = Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED, 0)
-        val dataSource = FileDataSource()
+        val dataSource = input.openDataSource()
         var muxer: Mp4Muxer? = null
         var fos: FileOutputStream? = null
 
         try {
-            val uri = Uri.fromFile(inputFile)
-            dataSource.open(DataSpec(uri))
+            val uri = input.uri
+            val openedLength = dataSource.open(DataSpec(uri))
+            val fileLength = if (input.knownLength > 0L) input.knownLength else openedLength
+            if (fileLength == 0L) throw IOException("Empty input file")
             var extractorInput = DefaultExtractorInput(dataSource, 0L, fileLength)
             if (!extractor.sniff(extractorInput)) {
                 throw NotMp4Exception("Input is not an MP4/MOV container")
@@ -676,21 +773,18 @@ object Mp4LosslessRemuxer {
             throw IOException(e.message ?: "Lossless MP4 remux failed", e)
         } finally {
             runCatching { extractor.release() }
-            runCatching { dataSource.close() }
+            input.releaseDataSource(dataSource)
         }
     }
 
     @Throws(IOException::class)
-    private fun readHeader(
-        uri: Uri,
-        knownLength: Long,
-        dataSourceFactory: () -> DataSource
-    ): Mp4TrackHeaderInfo {
+    private fun readHeader(input: RemuxInput): Mp4TrackHeaderInfo {
         val extractor = Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED, 0)
-        val dataSource = dataSourceFactory()
+        val dataSource = input.openDataSource()
+        val uri = input.uri
         try {
             val openedLength = dataSource.open(DataSpec(uri))
-            val length = if (knownLength > 0L) knownLength else openedLength
+            val length = if (input.knownLength > 0L) input.knownLength else openedLength
             var extractorInput = DefaultExtractorInput(dataSource, 0L, length)
             if (!extractor.sniff(extractorInput)) {
                 throw NotMp4Exception("Not an MP4/MOV container")
@@ -738,7 +832,7 @@ object Mp4LosslessRemuxer {
             return Mp4TrackHeaderInfo(videoFormat, audioFormat, durationUs)
         } finally {
             runCatching { extractor.release() }
-            runCatching { dataSource.close() }
+            input.releaseDataSource(dataSource)
         }
     }
 

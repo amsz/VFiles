@@ -74,6 +74,7 @@
     <string name="pref_key_video_quality">key_video_quality</string>
     <!-- Index of VideoQuality.MEDIUM. -->
     <string name="pref_default_value_video_quality">1</string>
+    <string name="pref_key_remote_video_export_directory">key_remote_video_export_directory</string>
     <string name="pref_key_show_pdf_thumbnail_pre_28">key_show_pdf_thumbnail_pre_28</string>
     <bool name="pref_default_value_show_pdf_thumbnail_pre_28">false</bool>
     <string name="pref_key_read_remote_files_for_thumbnail">key_read_remote_files_for_thumbnail</string>

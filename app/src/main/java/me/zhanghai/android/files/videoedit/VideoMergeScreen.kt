@@ -61,6 +61,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.file.fileProviderUri
+import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.settings.Settings
 
 private data class MergeClipInfo(
@@ -81,6 +82,8 @@ fun VideoMergeScreen(
     var quickMode by remember { mutableStateOf(true) }
     var userToggledMode by remember { mutableStateOf(false) }
     var quality by remember { mutableStateOf(Settings.VIDEO_QUALITY.value) }
+    val hasRemoteSource = clips.any { !it.isLinuxPath }
+    var remoteExportDir by remember { mutableStateOf(Settings.REMOTE_VIDEO_EXPORT_DIRECTORY.value) }
 
     LaunchedEffect(initialPaths) {
         withContext(Dispatchers.IO) {
@@ -207,6 +210,16 @@ fun VideoMergeScreen(
                         )
                     }
 
+                    if (hasRemoteSource) {
+                        RemoteExportDirectoryBar(
+                            exportDirectory = remoteExportDir,
+                            onDirectoryChange = { picked ->
+                                remoteExportDir = picked
+                                Settings.REMOTE_VIDEO_EXPORT_DIRECTORY.putValue(picked)
+                            }
+                        )
+                    }
+
                     Button(
                         onClick = {
                             if (clips.size >= 2) {
@@ -214,7 +227,8 @@ fun VideoMergeScreen(
                                     VideoEditRequest.Merge(
                                         sources = clips.toList(),
                                         quickMode = effectiveQuickMode,
-                                        quality = quality
+                                        quality = quality,
+                                        outputDirectory = if (hasRemoteSource) remoteExportDir else null
                                     )
                                 )
                             }

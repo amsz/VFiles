@@ -17,20 +17,28 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.effect.Crop
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultDecoderFactory
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExoPlayerAssetLoader
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import java8.nio.file.Path
+import me.zhanghai.android.files.file.fileProviderUri
+import me.zhanghai.android.files.provider.linux.isLinuxPath
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -49,7 +57,7 @@ class VideoTransformEngine(private val context: Context) {
 
     @Throws(IOException::class)
     fun execute(
-        inputFiles: List<File>,
+        inputPaths: List<Path>,
         outputFile: File,
         request: VideoEditRequest,
         onProgress: (Int) -> Unit
@@ -59,7 +67,7 @@ class VideoTransformEngine(private val context: Context) {
         }
         when (request) {
             is VideoEditRequest.Trim -> executeTrim(
-                inputFile = inputFiles.single(),
+                inputPath = inputPaths.single(),
                 outputFile = outputFile,
                 startMs = request.startMs,
                 endMs = request.endMs,
@@ -68,21 +76,21 @@ class VideoTransformEngine(private val context: Context) {
                 onProgress = onProgress
             )
             is VideoEditRequest.RotateFlip -> executeRotateFlip(
-                inputFile = inputFiles.single(),
+                inputPath = inputPaths.single(),
                 outputFile = outputFile,
                 spec = request.spec,
                 quality = request.quality,
                 onProgress = onProgress
             )
             is VideoEditRequest.Crop -> executeCrop(
-                inputFile = inputFiles.single(),
+                inputPath = inputPaths.single(),
                 outputFile = outputFile,
                 cropRect = request.cropRect,
                 quality = request.quality,
                 onProgress = onProgress
             )
             is VideoEditRequest.Merge -> executeMerge(
-                inputFiles = inputFiles,
+                inputPaths = inputPaths,
                 outputFile = outputFile,
                 quickMode = request.quickMode,
                 quality = request.quality,
@@ -91,9 +99,33 @@ class VideoTransformEngine(private val context: Context) {
         }
     }
 
+    private fun resolveInputUri(path: Path): Uri =
+        if (path.isLinuxPath) Uri.fromFile(path.toFile()) else path.fileProviderUri
+
+    private fun buildRemoteUriMap(paths: List<Path>): Map<Uri, Path> =
+        paths.filterNot { it.isLinuxPath }.associateBy { it.fileProviderUri }
+
+    private fun Transformer.Builder.configureRemoteStreamingIfNeeded(paths: List<Path>) {
+        val uriToPath = buildRemoteUriMap(paths)
+        if (uriToPath.isEmpty()) return
+        val dataSourceFactory = PathSeekableDataSource.factoryFor(
+            uriToPath = uriToPath,
+            fallbackFactory = DefaultDataSource.Factory(context)
+        )
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        setAssetLoaderFactory(
+            ExoPlayerAssetLoader.Factory(
+                context,
+                DefaultDecoderFactory.Builder(context).build(),
+                Clock.DEFAULT,
+                mediaSourceFactory
+            )
+        )
+    }
+
     @Throws(IOException::class)
     private fun executeTrim(
-        inputFile: File,
+        inputPath: Path,
         outputFile: File,
         startMs: Long,
         endMs: Long,
@@ -101,7 +133,7 @@ class VideoTransformEngine(private val context: Context) {
         quality: VideoQuality,
         onProgress: (Int) -> Unit
     ) {
-        val meta = VideoMediaInspector.inspect(inputFile)
+        val meta = VideoMediaInspector.inspect(context, inputPath)
         val safeStart = startMs.coerceAtLeast(0L)
         val safeEnd = if (meta.durationMs > 0L) {
             endMs.coerceIn(safeStart + 100L, meta.durationMs)
@@ -110,7 +142,7 @@ class VideoTransformEngine(private val context: Context) {
         }
 
         val mediaItem = MediaItem.Builder()
-            .setUri(Uri.fromFile(inputFile))
+            .setUri(resolveInputUri(inputPath))
             .setClippingConfiguration(
                 MediaItem.ClippingConfiguration.Builder()
                     .setStartPositionMs(safeStart)
@@ -124,7 +156,7 @@ class VideoTransformEngine(private val context: Context) {
             // and 10-bit HDR / Dolby Vision colors without re-encoding.
             val remuxed = try {
                 Mp4LosslessRemuxer.trimLossless(
-                    inputFile = inputFile,
+                    inputPath = inputPath,
                     outputFile = outputFile,
                     startMs = safeStart,
                     endMs = safeEnd,
@@ -150,6 +182,7 @@ class VideoTransformEngine(private val context: Context) {
             runTransformer(
                 outputFile = outputFile,
                 configureBuilder = {
+                    configureRemoteStreamingIfNeeded(listOf(inputPath))
                     setVideoMimeType(MimeTypes.VIDEO_H264)
                     setAudioMimeType(MimeTypes.AUDIO_AAC)
                 },
@@ -187,6 +220,7 @@ class VideoTransformEngine(private val context: Context) {
         runTransformer(
             outputFile = outputFile,
             configureBuilder = {
+                configureRemoteStreamingIfNeeded(listOf(inputPath))
                 setVideoMimeType(MimeTypes.VIDEO_H264)
                 setAudioMimeType(MimeTypes.AUDIO_AAC)
                 setEncoderFactory(buildEncoderFactory(targetBitrate))
@@ -200,19 +234,19 @@ class VideoTransformEngine(private val context: Context) {
 
     @Throws(IOException::class)
     private fun executeRotateFlip(
-        inputFile: File,
+        inputPath: Path,
         outputFile: File,
         spec: VideoRotateFlipSpec,
         quality: VideoQuality,
         onProgress: (Int) -> Unit
     ) {
-        val meta = VideoMediaInspector.inspect(inputFile)
+        val meta = VideoMediaInspector.inspect(context, inputPath)
 
         // Fast lossless path when only rotating by multiples of 90° without flipping.
         if (spec.isPureRotation) {
             val remuxed = try {
                 Mp4LosslessRemuxer.rotateLossless(
-                    inputFile = inputFile,
+                    inputPath = inputPath,
                     outputFile = outputFile,
                     deltaRotationClockwise = spec.normalizedRotationDegrees,
                     onProgress = onProgress
@@ -226,7 +260,7 @@ class VideoTransformEngine(private val context: Context) {
                 val newOrientation = (meta.rotationDegrees + spec.normalizedRotationDegrees) % 360
                 try {
                     remuxWithOrientation(
-                        inputFile = inputFile,
+                        inputPath = inputPath,
                         outputFile = outputFile,
                         orientationHint = newOrientation,
                         durationUs = meta.durationMs * 1000L,
@@ -269,7 +303,7 @@ class VideoTransformEngine(private val context: Context) {
             transformEffect,
             Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_SCALE_TO_FIT)
         )
-        val mediaItem = MediaItem.fromUri(Uri.fromFile(inputFile))
+        val mediaItem = MediaItem.fromUri(resolveInputUri(inputPath))
         val edited = EditedMediaItem.Builder(mediaItem)
             .setEffects(Effects(emptyList(), effects))
             .build()
@@ -280,6 +314,7 @@ class VideoTransformEngine(private val context: Context) {
         runTransformer(
             outputFile = outputFile,
             configureBuilder = {
+                configureRemoteStreamingIfNeeded(listOf(inputPath))
                 setVideoMimeType(MimeTypes.VIDEO_H264)
                 setAudioMimeType(MimeTypes.AUDIO_AAC)
                 setEncoderFactory(buildEncoderFactory(targetBitrate))
@@ -293,13 +328,13 @@ class VideoTransformEngine(private val context: Context) {
 
     @Throws(IOException::class)
     private fun executeCrop(
-        inputFile: File,
+        inputPath: Path,
         outputFile: File,
         cropRect: VideoCropRect,
         quality: VideoQuality,
         onProgress: (Int) -> Unit
     ) {
-        val meta = VideoMediaInspector.inspect(inputFile)
+        val meta = VideoMediaInspector.inspect(context, inputPath)
         val baseW = meta.displayWidth.takeIf { it > 0 } ?: 1280
         val baseH = meta.displayHeight.takeIf { it > 0 } ?: 720
         val (outW, outH) = VideoEditGeometry.computeCroppedEvenSize(baseW, baseH, cropRect)
@@ -315,7 +350,7 @@ class VideoTransformEngine(private val context: Context) {
             Crop(ndc.left, ndc.right, ndc.bottom, ndc.top),
             Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_SCALE_TO_FIT)
         )
-        val mediaItem = MediaItem.fromUri(Uri.fromFile(inputFile))
+        val mediaItem = MediaItem.fromUri(resolveInputUri(inputPath))
         val edited = EditedMediaItem.Builder(mediaItem)
             .setEffects(Effects(emptyList(), effects))
             .build()
@@ -326,6 +361,7 @@ class VideoTransformEngine(private val context: Context) {
         runTransformer(
             outputFile = outputFile,
             configureBuilder = {
+                configureRemoteStreamingIfNeeded(listOf(inputPath))
                 setVideoMimeType(MimeTypes.VIDEO_H264)
                 setAudioMimeType(MimeTypes.AUDIO_AAC)
                 setEncoderFactory(buildEncoderFactory(targetBitrate))
@@ -339,18 +375,18 @@ class VideoTransformEngine(private val context: Context) {
 
     @Throws(IOException::class)
     private fun executeMerge(
-        inputFiles: List<File>,
+        inputPaths: List<Path>,
         outputFile: File,
         quickMode: Boolean,
         quality: VideoQuality,
         onProgress: (Int) -> Unit
     ) {
-        require(inputFiles.size >= 2) { "Merge requires at least 2 videos" }
+        require(inputPaths.size >= 2) { "Merge requires at least 2 videos" }
 
         if (quickMode) {
             val remuxed = try {
                 Mp4LosslessRemuxer.mergeLossless(
-                    inputFiles = inputFiles,
+                    inputPaths = inputPaths,
                     outputFile = outputFile,
                     onProgress = onProgress
                 )
@@ -366,7 +402,7 @@ class VideoTransformEngine(private val context: Context) {
             }
         }
 
-        val metas = inputFiles.map { VideoMediaInspector.inspect(it) }
+        val metas = inputPaths.map { VideoMediaInspector.inspect(context, it) }
         val first = metas.first()
         val targetW = VideoEditGeometry.toEvenDimension(first.displayWidth.takeIf { it > 0 } ?: 1280)
         val targetH = VideoEditGeometry.toEvenDimension(first.displayHeight.takeIf { it > 0 } ?: 720)
@@ -386,8 +422,8 @@ class VideoTransformEngine(private val context: Context) {
             targetH,
             Presentation.LAYOUT_SCALE_TO_FIT
         )
-        val editedItems = inputFiles.map { file ->
-            EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(file)))
+        val editedItems = inputPaths.map { path ->
+            EditedMediaItem.Builder(MediaItem.fromUri(resolveInputUri(path)))
                 .setEffects(Effects(emptyList(), listOf<Effect>(sharedPresentation)))
                 .build()
         }
@@ -400,6 +436,7 @@ class VideoTransformEngine(private val context: Context) {
         runTransformer(
             outputFile = outputFile,
             configureBuilder = {
+                configureRemoteStreamingIfNeeded(inputPaths)
                 setVideoMimeType(MimeTypes.VIDEO_H264)
                 setAudioMimeType(MimeTypes.AUDIO_AAC)
                 setEncoderFactory(buildEncoderFactory(targetBitrate))
@@ -536,7 +573,7 @@ class VideoTransformEngine(private val context: Context) {
 
     @Throws(IOException::class)
     private fun remuxWithOrientation(
-        inputFile: File,
+        inputPath: Path,
         outputFile: File,
         orientationHint: Int,
         durationUs: Long,
@@ -546,7 +583,11 @@ class VideoTransformEngine(private val context: Context) {
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         try {
-            extractor.setDataSource(inputFile.absolutePath)
+            if (inputPath.isLinuxPath) {
+                extractor.setDataSource(inputPath.toFile().absolutePath)
+            } else {
+                extractor.setDataSource(context, inputPath.fileProviderUri, null)
+            }
             val trackCount = extractor.trackCount
             if (trackCount <= 0) throw IOException("No tracks found")
 

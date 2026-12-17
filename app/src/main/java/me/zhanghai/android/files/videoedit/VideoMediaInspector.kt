@@ -12,6 +12,9 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import java8.nio.file.Path
+import me.zhanghai.android.files.file.fileProviderUri
+import me.zhanghai.android.files.provider.linux.isLinuxPath
 import java.io.File
 
 data class VideoMetadata(
@@ -39,6 +42,40 @@ object VideoMediaInspector {
         } finally {
             runCatching { retriever.release() }
         }
+    }
+
+    fun inspect(context: Context, path: Path): VideoMetadata {
+        if (path.isLinuxPath) {
+            return inspect(path.toFile())
+        }
+        val uri = path.fileProviderUri
+        var meta = inspect(context, uri)
+        if (meta.frameRate <= 0f || !meta.hasAudio) {
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(context, uri, null)
+                var fps = meta.frameRate
+                var hasAudio = meta.hasAudio
+                for (i in 0 until extractor.trackCount) {
+                    val format = extractor.getTrackFormat(i)
+                    val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                    if (mime.startsWith("video/") && fps <= 0f) {
+                        fps = extractFrameRate(format)
+                    } else if (mime.startsWith("audio/")) {
+                        hasAudio = true
+                    }
+                }
+                meta = meta.copy(
+                    frameRate = if (fps > 0f) fps else 30f,
+                    hasAudio = hasAudio
+                )
+            } catch (_: Exception) {
+                // Keep retriever values.
+            } finally {
+                runCatching { extractor.release() }
+            }
+        }
+        return meta
     }
 
     fun inspect(file: File): VideoMetadata {

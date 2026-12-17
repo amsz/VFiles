@@ -138,6 +138,7 @@ data class VideoRotateFlipSpec(
 sealed interface VideoEditRequest : Parcelable {
     val primarySource: Path
     val outputSuffix: String
+    val outputDirectory: Path?
 
     @Parcelize
     data class Trim(
@@ -145,7 +146,8 @@ sealed interface VideoEditRequest : Parcelable {
         val startMs: Long,
         val endMs: Long,
         val quickMode: Boolean,
-        val quality: VideoQuality
+        val quality: VideoQuality,
+        override val outputDirectory: @WriteWith<ParcelableParceler> Path? = null
     ) : VideoEditRequest {
         override val primarySource: Path get() = source
         override val outputSuffix: String get() = "trimmed"
@@ -155,7 +157,8 @@ sealed interface VideoEditRequest : Parcelable {
     data class RotateFlip(
         val source: @WriteWith<ParcelableParceler> Path,
         val spec: VideoRotateFlipSpec,
-        val quality: VideoQuality
+        val quality: VideoQuality,
+        override val outputDirectory: @WriteWith<ParcelableParceler> Path? = null
     ) : VideoEditRequest {
         override val primarySource: Path get() = source
         override val outputSuffix: String get() = "rotated"
@@ -165,7 +168,8 @@ sealed interface VideoEditRequest : Parcelable {
     data class Crop(
         val source: @WriteWith<ParcelableParceler> Path,
         val cropRect: VideoCropRect,
-        val quality: VideoQuality
+        val quality: VideoQuality,
+        override val outputDirectory: @WriteWith<ParcelableParceler> Path? = null
     ) : VideoEditRequest {
         override val primarySource: Path get() = source
         override val outputSuffix: String get() = "cropped"
@@ -175,7 +179,8 @@ sealed interface VideoEditRequest : Parcelable {
     data class Merge(
         val sources: List<@WriteWith<ParcelableParceler> Path>,
         val quickMode: Boolean,
-        val quality: VideoQuality
+        val quality: VideoQuality,
+        override val outputDirectory: @WriteWith<ParcelableParceler> Path? = null
     ) : VideoEditRequest {
         override val primarySource: Path get() = sources.first()
         override val outputSuffix: String get() = "merged"

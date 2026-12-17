@@ -6,6 +6,7 @@
 package me.zhanghai.android.files.videoedit
 
 import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.annotation.DrawableRes
 import androidx.annotation.OptIn
 import androidx.annotation.StringRes
@@ -95,7 +96,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.file.fileProviderUri
+import me.zhanghai.android.files.filelist.FileListActivity
+import me.zhanghai.android.files.filelist.toUserFriendlyString
+import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.util.showToast
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
@@ -154,6 +159,8 @@ fun VideoEditorScreen(
 
     // Shared output quality (initialized from Settings.VIDEO_QUALITY)
     var quality by remember { mutableStateOf(Settings.VIDEO_QUALITY.value) }
+    val isRemoteSource = remember(sourcePath) { !sourcePath.isLinuxPath }
+    var remoteExportDir by remember { mutableStateOf(Settings.REMOTE_VIDEO_EXPORT_DIRECTORY.value) }
 
     // Player & playback position
     val player = remember(context, uri) {
@@ -247,23 +254,27 @@ fun VideoEditorScreen(
                 actions = {
                     Button(
                         onClick = {
+                            val exportDir = if (isRemoteSource) remoteExportDir else null
                             val request: VideoEditRequest = when (selectedTab) {
                                 VideoEditTab.TRIM -> VideoEditRequest.Trim(
                                     source = sourcePath,
                                     startMs = trimStartMs,
                                     endMs = trimEndMs,
                                     quickMode = quickTrim,
-                                    quality = quality
+                                    quality = quality,
+                                    outputDirectory = exportDir
                                 )
                                 VideoEditTab.ROTATE_FLIP -> VideoEditRequest.RotateFlip(
                                     source = sourcePath,
                                     spec = rotateFlip,
-                                    quality = quality
+                                    quality = quality,
+                                    outputDirectory = exportDir
                                 )
                                 VideoEditTab.CROP -> VideoEditRequest.Crop(
                                     source = sourcePath,
                                     cropRect = cropRect.normalized(),
-                                    quality = quality
+                                    quality = quality,
+                                    outputDirectory = exportDir
                                 )
                             }
                             onExport(request)
@@ -338,6 +349,15 @@ fun VideoEditorScreen(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (isRemoteSource) {
+                        RemoteExportDirectoryBar(
+                            exportDirectory = remoteExportDir,
+                            onDirectoryChange = { picked ->
+                                remoteExportDir = picked
+                                Settings.REMOTE_VIDEO_EXPORT_DIRECTORY.putValue(picked)
+                            }
+                        )
+                    }
                     when (selectedTab) {
                         VideoEditTab.TRIM -> TrimControlPanel(
                             durationMs = durationMs,
@@ -1181,4 +1201,66 @@ private fun fitCenteredAspectCrop(
     val left = (1f - wFrac) / 2f
     val top = (1f - hFrac) / 2f
     return VideoCropRect(left, top, left + wFrac, top + hFrac)
+}
+
+@Composable
+internal fun RemoteExportDirectoryBar(
+    exportDirectory: Path,
+    onDirectoryChange: (Path) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(FileListActivity.OpenDirectoryContract()) { picked ->
+        if (picked != null) {
+            if (picked.isLinuxPath) {
+                onDirectoryChange(picked)
+            } else {
+                context.showToast(R.string.video_edit_export_directory_local_only)
+            }
+        }
+    }
+    val initialDir = exportDirectory.takeIf { it.isLinuxPath && it.toFile().isDirectory }
+        ?: exportDirectory.parent?.takeIf { it.isLinuxPath && it.toFile().isDirectory }
+        ?: Settings.FILE_LIST_DEFAULT_DIRECTORY.value
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { launcher.launch(initialDir) }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.directory_icon_white_24dp),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.video_edit_export_directory_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = exportDirectory.toUserFriendlyString(),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = stringResource(R.string.video_edit_export_directory_change),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
 }

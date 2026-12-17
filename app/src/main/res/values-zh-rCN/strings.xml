@@ -712,6 +712,10 @@
         <item>中</item>
         <item>低</item>
     </string-array>
+    <string name="settings_remote_video_export_directory_title">远程视频导出目录</string>
+    <string name="video_edit_export_directory_label">导出到</string>
+    <string name="video_edit_export_directory_change">更改</string>
+    <string name="video_edit_export_directory_local_only">请选择本地目录</string>
     <string name="settings_show_pdf_thumbnail_pre_28_title">显示 PDF 文档缩略图</string>
     <string name="settings_show_pdf_thumbnail_pre_28_summary">可能导致应用在旧版 Android 上不稳定</string>
     <string name="settings_read_remote_files_for_thumbnail_title">读取远程文件以显示缩略图</string>

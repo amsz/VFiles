@@ -232,4 +232,16 @@ object Settings {
             R.string.pref_default_value_video_quality,
             VideoQuality::class.java
         )
+
+    val REMOTE_VIDEO_EXPORT_DIRECTORY: Setting<Path> =
+        ParcelValueSetting(
+            R.string.pref_key_remote_video_export_directory,
+            @Suppress("DEPRECATION")
+            Paths.get(
+                Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_MOVIES
+                ).absolutePath,
+                "VFiles"
+            )
+        )
 }

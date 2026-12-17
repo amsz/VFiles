@@ -7,9 +7,11 @@ package me.zhanghai.android.files.filejob
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.os.Environment
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import java8.nio.file.Path
+import java8.nio.file.Paths
 import java8.nio.file.StandardCopyOption
 import java8.nio.file.StandardOpenOption
 import me.zhanghai.android.files.R
@@ -21,9 +23,9 @@ import me.zhanghai.android.files.filelist.FileListActivity
 import me.zhanghai.android.files.provider.common.deleteIfExists
 import me.zhanghai.android.files.provider.common.exists
 import me.zhanghai.android.files.provider.common.moveTo
-import me.zhanghai.android.files.provider.common.newInputStream
 import me.zhanghai.android.files.provider.common.newOutputStream
 import me.zhanghai.android.files.provider.linux.isLinuxPath
+import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.util.showToast
 import me.zhanghai.android.files.videoedit.VideoEditGeometry
 import me.zhanghai.android.files.videoedit.VideoEditRequest
@@ -51,24 +53,30 @@ class VideoEditFileJob(
             else -> listOf(request.primarySource)
         }
         val primarySource = request.primarySource
-        val parent = primarySource.parent
-            ?: throw IOException("Missing parent directory for $primarySource")
-        val primaryName = primarySource.fileName?.toString().orEmpty().ifEmpty { "video.mp4" }
+        val hasRemoteSource = sourcePaths.any { !it.isLinuxPath }
         val isMerge = request is VideoEditRequest.Merge
+        val exportAsNewFile = isMerge || hasRemoteSource
+        val targetParent = if (hasRemoteSource) {
+            resolveLocalExportDirectory(request.outputDirectory)
+        } else {
+            primarySource.parent
+                ?: throw IOException("Missing parent directory for $primarySource")
+        }
+        val primaryName = primarySource.fileName?.toString().orEmpty().ifEmpty { "video.mp4" }
         val timestamp = VideoEditGeometry.formatFileTimestamp()
-        val displayOutputName = if (isMerge) {
+        val displayOutputName = if (exportAsNewFile) {
             VideoEditGeometry.resolveTimestampedOutputFileName(
                 sourceFileName = primaryName,
                 suffix = request.outputSuffix,
                 timestamp = timestamp,
-                exists = { candidate -> parent.resolve(candidate).exists() }
+                exists = { candidate -> targetParent.resolve(candidate).exists() }
             )
         } else {
             VideoEditGeometry.resolveExportedOriginalFileName(
                 sourceFileName = primaryName,
                 exists = { candidate ->
                     !candidate.equals(primaryName, ignoreCase = true) &&
-                        parent.resolve(candidate).exists()
+                        targetParent.resolve(candidate).exists()
                 }
             )
         }
@@ -78,28 +86,8 @@ class VideoEditFileJob(
             throw IOException("Failed to create temp directory: $workDir")
         }
 
-        val tempInputFiles = mutableListOf<File>()
         try {
             postProgress(displayOutputName, 0, indeterminate = true)
-
-            val localInputs = sourcePaths.mapIndexed { index, path ->
-                throwIfInterrupted()
-                if (path.isLinuxPath) {
-                    path.toFile()
-                } else {
-                    val ext = path.fileName?.toString()
-                        ?.substringAfterLast('.', "mp4")
-                        ?.takeIf { it.isNotBlank() && it.length <= 8 } ?: "mp4"
-                    val cached = File(workDir, "input_$index.$ext")
-                    path.newInputStream().use { input ->
-                        cached.outputStream().use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-                    tempInputFiles.add(cached)
-                    cached
-                }
-            }
 
             val tempOutput = File(workDir, "output.mp4")
             var lastNotifiedProgress = -1
@@ -107,7 +95,7 @@ class VideoEditFileJob(
 
             val engine = VideoTransformEngine(service)
             engine.execute(
-                inputFiles = localInputs,
+                inputPaths = sourcePaths,
                 outputFile = tempOutput,
                 request = request,
                 onProgress = { progress ->
@@ -124,18 +112,18 @@ class VideoEditFileJob(
 
             throwIfInterrupted()
             postProgress(displayOutputName, 100, indeterminate = false)
-            val (finalOutputName, finalSizeBytes) = if (isMerge) {
-                val mergeOutputName = VideoEditGeometry.resolveTimestampedOutputFileName(
+            val (finalOutputName, finalSizeBytes) = if (exportAsNewFile) {
+                val outputName = VideoEditGeometry.resolveTimestampedOutputFileName(
                     sourceFileName = primaryName,
                     suffix = request.outputSuffix,
                     timestamp = timestamp,
-                    exists = { candidate -> parent.resolve(candidate).exists() }
+                    exists = { candidate -> targetParent.resolve(candidate).exists() }
                 )
-                writeResultToTarget(tempOutput, parent, mergeOutputName, backupSource = null)
+                writeResultToTarget(tempOutput, targetParent, outputName, backupSource = null)
             } else {
                 writeResultToTarget(
                     localOutput = tempOutput,
-                    parent = parent,
+                    parent = targetParent,
                     tempNameHint = displayOutputName,
                     backupSource = BackupSourceSpec(
                         sourcePath = primarySource,
@@ -150,7 +138,7 @@ class VideoEditFileJob(
             postResultNotification(
                 title = getString(R.string.video_edit_result_success_title),
                 text = summary,
-                parent = parent,
+                parent = targetParent,
                 isError = false
             )
         } catch (e: InterruptedIOException) {
@@ -161,14 +149,30 @@ class VideoEditFileJob(
             postResultNotification(
                 title = getString(R.string.video_edit_summary_failed),
                 text = getString(R.string.video_edit_result_failed_format, displayOutputName, reason),
-                parent = parent,
+                parent = targetParent,
                 isError = true
             )
             showToastOnMain(getString(R.string.video_edit_summary_failed))
         } finally {
-            tempInputFiles.forEach { runCatching { it.delete() } }
             runCatching { workDir.deleteRecursively() }
         }
+    }
+
+    @Throws(IOException::class)
+    private fun resolveLocalExportDirectory(requested: Path?): Path {
+        val candidate = requested?.takeIf { it.isLinuxPath }
+            ?: Settings.REMOTE_VIDEO_EXPORT_DIRECTORY.value.takeIf { it.isLinuxPath }
+            ?: @Suppress("DEPRECATION") Paths.get(
+                Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_MOVIES
+                ).absolutePath,
+                "VFiles"
+            )
+        val dir = candidate.toFile()
+        if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) {
+            throw IOException("Failed to create export directory: $dir")
+        }
+        return candidate
     }
 
     private data class BackupSourceSpec(
