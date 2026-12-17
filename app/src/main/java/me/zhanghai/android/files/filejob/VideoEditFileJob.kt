@@ -81,15 +81,24 @@ class VideoEditFileJob(
             )
         }
 
-        val workDir = File(service.cacheDir, "video_edit_${System.nanoTime()}")
-        if (!workDir.mkdirs() && !workDir.isDirectory) {
-            throw IOException("Failed to create temp directory: $workDir")
+        val directTempTarget = tryPrepareDirectTempTarget(targetParent, displayOutputName)
+        val workDir = if (directTempTarget == null) {
+            File(service.cacheDir, "video_edit_${System.nanoTime()}").also { dir ->
+                if (!dir.mkdirs() && !dir.isDirectory) {
+                    throw IOException("Failed to create temp directory: $dir")
+                }
+            }
+        } else {
+            null
+        }
+        if (directTempTarget != null) {
+            FileJobTempCleanup.registerTempFile(directTempTarget)
         }
 
         try {
             postProgress(displayOutputName, 0, indeterminate = true)
 
-            val tempOutput = File(workDir, "output.mp4")
+            val tempOutput = directTempTarget?.toFile() ?: File(checkNotNull(workDir), "output.mp4")
             var lastNotifiedProgress = -1
             var lastNotifyTime = 0L
 
@@ -112,25 +121,40 @@ class VideoEditFileJob(
 
             throwIfInterrupted()
             postProgress(displayOutputName, 100, indeterminate = false)
-            val (finalOutputName, finalSizeBytes) = if (exportAsNewFile) {
-                val outputName = VideoEditGeometry.resolveTimestampedOutputFileName(
+            val backupSpec = if (exportAsNewFile) {
+                null
+            } else {
+                BackupSourceSpec(
+                    sourcePath = primarySource,
+                    sourceFileName = primaryName,
+                    suffix = request.outputSuffix,
+                    timestamp = timestamp
+                )
+            }
+            val finalHintName = if (exportAsNewFile) {
+                VideoEditGeometry.resolveTimestampedOutputFileName(
                     sourceFileName = primaryName,
                     suffix = request.outputSuffix,
                     timestamp = timestamp,
                     exists = { candidate -> targetParent.resolve(candidate).exists() }
                 )
-                writeResultToTarget(tempOutput, targetParent, outputName, backupSource = null)
+            } else {
+                displayOutputName
+            }
+            val (finalOutputName, finalSizeBytes) = if (directTempTarget != null) {
+                finalizeDirectTempTarget(
+                    tempTarget = directTempTarget,
+                    tempOutputFile = tempOutput,
+                    parent = targetParent,
+                    tempNameHint = finalHintName,
+                    backupSource = backupSpec
+                )
             } else {
                 writeResultToTarget(
                     localOutput = tempOutput,
                     parent = targetParent,
-                    tempNameHint = displayOutputName,
-                    backupSource = BackupSourceSpec(
-                        sourcePath = primarySource,
-                        sourceFileName = primaryName,
-                        suffix = request.outputSuffix,
-                        timestamp = timestamp
-                    )
+                    tempNameHint = finalHintName,
+                    backupSource = backupSpec
                 )
             }
             val sizeText = finalSizeBytes.asFileSize().formatHumanReadable(service)
@@ -154,7 +178,64 @@ class VideoEditFileJob(
             )
             showToastOnMain(getString(R.string.video_edit_summary_failed))
         } finally {
-            runCatching { workDir.deleteRecursively() }
+            if (directTempTarget != null) {
+                runCatching { directTempTarget.deleteIfExists() }
+                FileJobTempCleanup.unregisterTempFile(directTempTarget)
+            }
+            workDir?.let { runCatching { it.deleteRecursively() } }
+        }
+    }
+
+    private fun tryPrepareDirectTempTarget(parent: Path, nameHint: String): Path? {
+        if (!parent.isLinuxPath) return null
+        val candidate = parent.resolve(".${nameHint}.vfiles_tmp_${System.nanoTime()}")
+        val candidateFile = candidate.toFile()
+        val writable = try {
+            candidateFile.createNewFile().also { created ->
+                if (created) candidateFile.delete()
+            }
+        } catch (_: IOException) {
+            false
+        }
+        return if (writable) candidate else null
+    }
+
+    @Throws(IOException::class)
+    private fun finalizeDirectTempTarget(
+        tempTarget: Path,
+        tempOutputFile: File,
+        parent: Path,
+        tempNameHint: String,
+        backupSource: BackupSourceSpec?
+    ): Pair<String, Long> {
+        val finalSize = tempOutputFile.length()
+        var movedBackupPath: Path? = null
+        try {
+            val targetName = if (backupSource != null) {
+                val backupName = VideoEditGeometry.resolveBackupFileName(
+                    sourceFileName = backupSource.sourceFileName,
+                    suffix = backupSource.suffix,
+                    timestamp = backupSource.timestamp,
+                    exists = { candidate -> parent.resolve(candidate).exists() }
+                )
+                val backupPath = parent.resolve(backupName)
+                backupSource.sourcePath.moveTo(backupPath)
+                movedBackupPath = backupPath
+                VideoEditGeometry.resolveExportedOriginalFileName(
+                    sourceFileName = backupSource.sourceFileName,
+                    exists = { candidate -> parent.resolve(candidate).exists() }
+                )
+            } else {
+                tempNameHint
+            }
+            val targetPath = parent.resolve(targetName)
+            tempTarget.moveTo(targetPath, StandardCopyOption.REPLACE_EXISTING)
+            return targetName to finalSize
+        } catch (e: IOException) {
+            if (movedBackupPath != null && backupSource != null) {
+                runCatching { movedBackupPath.moveTo(backupSource.sourcePath) }
+            }
+            throw e
         }
     }
 
