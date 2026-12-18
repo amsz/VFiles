@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.batchrename.BatchRenameRequest
 import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.imagecompress.ImageCompressionOptions
 import me.zhanghai.android.files.videoedit.VideoEditorActivity
@@ -567,6 +568,52 @@ class FileListController(
         viewModel.selectFile(file, false)
     }
 
+    fun showBatchRenameDialog(files: FileItemSet) {
+        if (files.size < 2) return
+        val orderedFiles = orderSelectedFiles(files)
+        if (blockIfVideoEditing(orderedFiles.map { it.path })) return
+        dialog = FileListDialog.BatchRename(orderedFiles)
+    }
+
+    fun batchRename(files: List<FileItem>, requests: List<BatchRenameRequest>) {
+        if (requests.isEmpty()) return
+        if (blockIfVideoEditing(requests.map { it.path })) return
+        FileJobService.batchRename(requests, activity)
+        val fileSet = fileItemSetOf()
+        fileSet.addAll(files)
+        viewModel.selectFiles(fileSet, false)
+    }
+
+    fun existingFileNamesByParent(): Map<String, Set<String>> {
+        val fileListData = viewModel.fileListStateful
+        if (fileListData !is Success) {
+            return emptyMap()
+        }
+        val result = HashMap<String, MutableSet<String>>()
+        for (file in fileListData.value) {
+            val parentKey = file.path.parent?.toString().orEmpty()
+            result.getOrPut(parentKey) { HashSet() }.add(file.name)
+        }
+        return result
+    }
+
+    private fun orderSelectedFiles(files: FileItemSet): List<FileItem> {
+        val displayed = viewModel.displayedFiles
+        val ordered = ArrayList<FileItem>(files.size)
+        val seen = HashSet<Path>(files.size)
+        for (file in displayed) {
+            if (file in files && seen.add(file.path)) {
+                ordered.add(file)
+            }
+        }
+        for (file in files) {
+            if (seen.add(file.path)) {
+                ordered.add(file)
+            }
+        }
+        return ordered
+    }
+
     override fun extractFile(file: FileItem) {
         copyFile(file.createDummyArchiveRoot())
     }
@@ -597,18 +644,27 @@ class FileListController(
         viewModel.selectFiles(files, false)
     }
 
+    private var pendingClearSelectionOnStop = false
+
+    fun onStop() {
+        if (pendingClearSelectionOnStop) {
+            pendingClearSelectionOnStop = false
+            viewModel.clearSelectedFiles()
+        }
+    }
+
     override fun editVideo(file: FileItem) {
         if (blockIfVideoEditing(listOf(file.path))) return
+        pendingClearSelectionOnStop = true
         activity.startActivitySafe(VideoEditorActivity.createEditIntent(activity, file.path))
-        viewModel.selectFile(file, false)
     }
 
     fun mergeVideos(files: FileItemSet) {
         val paths = makePathListForJob(files)
         if (paths.size < 2) return
         if (blockIfVideoEditing(paths)) return
+        pendingClearSelectionOnStop = true
         activity.startActivitySafe(VideoEditorActivity.createMergeIntent(activity, paths))
-        viewModel.selectFiles(files, false)
     }
 
     fun archive(

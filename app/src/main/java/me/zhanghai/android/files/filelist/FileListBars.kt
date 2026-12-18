@@ -295,6 +295,8 @@ private fun SelectionActions(
     OverflowMenu(controller.overflowMenuRequests) { dismiss ->
         val canExtract = selectedFiles.all { it.isArchiveFile }
         val canArchive = !currentPath.fileSystem.isReadOnly
+        val canBatchRename = !isAnyFileReadOnly && !areAllFilesArchivePaths &&
+            selectedFiles.size >= 2
         val canCompressImages = !isAnyFileReadOnly && !areAllFilesArchivePaths &&
             ImageFormatDetector.canCompressSelection(selectedFiles)
         val canEditVideo = !isAnyFileReadOnly && !areAllFilesArchivePaths &&
@@ -317,6 +319,15 @@ private fun SelectionActions(
             ) {
                 dismiss()
                 controller.showCreateArchiveDialog(selectedFiles)
+            }
+        }
+        if (canBatchRename) {
+            MenuItem(
+                R.drawable.rename_icon_control_normal_24dp,
+                stringResource(R.string.file_list_select_action_batch_rename)
+            ) {
+                dismiss()
+                controller.showBatchRenameDialog(selectedFiles)
             }
         }
         if (canCompressImages) {
@@ -346,7 +357,7 @@ private fun SelectionActions(
                 controller.mergeVideos(selectedFiles)
             }
         }
-        if (canExtract || canArchive || canCompressImages || canEditVideo || canMergeVideos) {
+        if (canExtract || canArchive || canBatchRename || canCompressImages || canEditVideo || canMergeVideos) {
             MenuDivider()
         }
         MenuItem(R.drawable.share_icon_control_normal_24dp, stringResource(R.string.share)) {

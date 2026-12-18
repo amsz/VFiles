@@ -115,6 +115,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -214,6 +215,10 @@ fun FileListScreen(controller: FileListController, viewModel: FileListViewModel)
         StorageVolumeList.refresh()
         controller.ensureStorageAccess()
         onPauseOrDispose {}
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        controller.onStop()
     }
 
     // Searches once the query stops changing for a moment.

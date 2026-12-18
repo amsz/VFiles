@@ -40,6 +40,7 @@ import java8.nio.file.Paths
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.batchrename.BatchRenameDialog
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.fileproperties.FilePropertiesDialog
 import me.zhanghai.android.files.imagecompress.CompressImagesDialog
@@ -65,6 +66,9 @@ sealed interface FileListDialog : Parcelable {
 
     @Parcelize
     class RenameFile(val file: FileItem) : FileListDialog
+
+    @Parcelize
+    class BatchRename(val files: List<FileItem>) : FileListDialog
 
     @Parcelize
     class ConfirmDeleteFiles(val files: FileItemSet) : FileListDialog
@@ -127,6 +131,13 @@ fun FileListDialogHost(
                 initialText = dialog.file.name,
                 initialSelection = TextRange(0, dialog.file.baseName.length),
                 unchangedName = dialog.file.name
+            )
+        is FileListDialog.BatchRename ->
+            BatchRenameDialog(
+                files = dialog.files,
+                existingNamesByParent = controller.existingFileNamesByParent(),
+                onConfirm = { controller.batchRename(dialog.files, it) },
+                onDismissRequest = onDismissRequest
             )
         is FileListDialog.ConfirmDeleteFiles ->
             ConfirmationDialog(

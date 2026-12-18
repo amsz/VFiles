@@ -785,4 +785,36 @@
     <string name="storage_volume_name">名稱</string>
     <string name="storage_volume_partition_numbered">分割區 %1$d</string>
     <string name="file_job_progress_title">進行中的操作</string>
+    <string name="file_list_select_action_batch_rename">批次重新命名</string>
+    <string name="batch_rename_title">批次重新命名</string>
+    <string name="batch_rename_mode_find_replace">尋找取代</string>
+    <string name="batch_rename_mode_prefix_suffix">前綴 / 後綴</string>
+    <string name="batch_rename_mode_numbering">範本 + 編號</string>
+    <string name="batch_rename_find_label">尋找內容</string>
+    <string name="batch_rename_replace_label">取代為</string>
+    <string name="batch_rename_replace_range_hint">尋找留空時支援 [N2-]、[N2-4]、[N-3] 範圍擷取</string>
+    <string name="batch_rename_case_sensitive">區分大小寫</string>
+    <string name="batch_rename_use_regex">正規表示式</string>
+    <string name="batch_rename_include_extension">包含副檔名</string>
+    <string name="batch_rename_regex_error_format">正規表示式無效：%1$s</string>
+    <string name="batch_rename_prefix_label">前綴</string>
+    <string name="batch_rename_suffix_label">後綴</string>
+    <string name="batch_rename_template_label">範本名稱</string>
+    <string name="batch_rename_template_hint">可用 {n} 指定編號位置，留空則僅使用編號</string>
+    <string name="batch_rename_start_number_label">起始編號</string>
+    <string name="batch_rename_start_number_error">請輸入非負整數</string>
+    <string name="batch_rename_padding_label">補零位數</string>
+    <string name="batch_rename_padding_auto">自動</string>
+    <string name="batch_rename_preview_header">預覽 · 已變更 %1$d / %2$d</string>
+    <string name="batch_rename_view_all_preview">檢視全部</string>
+    <plurals name="batch_rename_error_count">
+        <item quantity="other">%1$d 處衝突</item>
+    </plurals>
+    <string name="batch_rename_error_duplicate_in_batch">與批次內其他項目重名</string>
+    <string name="file_job_batch_rename_notification_title_format">正在重新命名 %1$d / %2$d…</string>
+    <plurals name="batch_rename_summary_success">
+        <item quantity="other">已重新命名 %1$d 個項目</item>
+    </plurals>
+    <string name="batch_rename_summary_partial">已重新命名 %1$d 個，%2$d 個失敗</string>
+    <string name="batch_rename_summary_failed">批次重新命名失敗</string>
 </resources>

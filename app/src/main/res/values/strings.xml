@@ -1088,4 +1088,38 @@
     <string name="file_job_starting_notification_title">Preparing task…</string>
     <string name="video_edit_result_success_title">Video exported</string>
     <string name="video_edit_result_failed_format">%1$s: %2$s</string>
+    <string name="file_list_select_action_batch_rename">Batch rename</string>
+    <string name="batch_rename_title">Batch rename</string>
+    <string name="batch_rename_mode_find_replace">Find &amp; replace</string>
+    <string name="batch_rename_mode_prefix_suffix">Prefix / Suffix</string>
+    <string name="batch_rename_mode_numbering">Template &amp; number</string>
+    <string name="batch_rename_find_label">Find</string>
+    <string name="batch_rename_replace_label">Replace with</string>
+    <string name="batch_rename_replace_range_hint">When Find is empty, supports [N2-] / [N2-4] / [N-3] slices</string>
+    <string name="batch_rename_case_sensitive">Case sensitive</string>
+    <string name="batch_rename_use_regex">Regex</string>
+    <string name="batch_rename_include_extension">Include extension</string>
+    <string name="batch_rename_regex_error_format">Invalid regex: %1$s</string>
+    <string name="batch_rename_prefix_label">Prefix</string>
+    <string name="batch_rename_suffix_label">Suffix</string>
+    <string name="batch_rename_template_label">Template</string>
+    <string name="batch_rename_template_hint">Use {n} to place the number, or leave blank for numbers only</string>
+    <string name="batch_rename_start_number_label">Start number</string>
+    <string name="batch_rename_start_number_error">Enter a non-negative integer</string>
+    <string name="batch_rename_padding_label">Zero padding</string>
+    <string name="batch_rename_padding_auto">Auto</string>
+    <string name="batch_rename_preview_header">Preview · %1$d / %2$d changed</string>
+    <string name="batch_rename_view_all_preview">Show all</string>
+    <plurals name="batch_rename_error_count">
+        <item quantity="one">%1$d conflict</item>
+        <item quantity="other">%1$d conflicts</item>
+    </plurals>
+    <string name="batch_rename_error_duplicate_in_batch">Duplicate name in batch</string>
+    <string name="file_job_batch_rename_notification_title_format">Renaming %1$d / %2$d…</string>
+    <plurals name="batch_rename_summary_success">
+        <item quantity="one">Renamed %1$d item</item>
+        <item quantity="other">Renamed %1$d items</item>
+    </plurals>
+    <string name="batch_rename_summary_partial">Renamed %1$d, %2$d failed</string>
+    <string name="batch_rename_summary_failed">Batch rename failed</string>
 </resources>

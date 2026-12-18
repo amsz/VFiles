@@ -25,6 +25,7 @@ import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.NotificationIds
 import me.zhanghai.android.files.compat.mainExecutorCompat
 import me.zhanghai.android.files.compat.removeFirstCompat
+import me.zhanghai.android.files.batchrename.BatchRenameRequest
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.imagecompress.ImageCompressionOptions
 import me.zhanghai.android.files.provider.common.PosixFileModeBit
@@ -290,6 +291,10 @@ class FileJobService : Service() {
 
         fun rename(path: Path, newName: String, context: Context) {
             startJob(RenameFileJob(path, newName), context)
+        }
+
+        fun batchRename(requests: List<BatchRenameRequest>, context: Context) {
+            startJob(BatchRenameFileJob(requests), context)
         }
 
         fun restoreSeLinuxContext(path: Path, recursive: Boolean, context: Context) {

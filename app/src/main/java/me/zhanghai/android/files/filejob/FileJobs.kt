@@ -169,7 +169,7 @@ private fun FileJob.showToast(text: CharSequence, duration: Int = Toast.LENGTH_S
     }
 }
 
-private fun FileJob.getFileName(path: Path): String =
+internal fun FileJob.getFileName(path: Path): String =
     if (path.isAbsolute && path.nameCount == 0) {
         path.fileSystem.separator
     } else {
@@ -264,7 +264,7 @@ private fun FileJob.walkFileTreeForSettingAttributes(
 }
 
 @Throws(InterruptedIOException::class)
-private fun FileJob.throwIfInterrupted() {
+internal fun FileJob.throwIfInterrupted() {
     if (Thread.interrupted()) {
         throw InterruptedIOException()
     }
@@ -327,7 +327,7 @@ private fun FileJob.scan(
 }
 
 // What can be understood and acted upon by the user, or else the details of the exception.
-private fun FileJob.getErrorMessage(e: IOException): String =
+internal fun FileJob.getErrorMessage(e: IOException): String =
     if (e.findCauseByClass<SyscallException>()?.errno == OsConstants.ENOSPC) {
         getString(R.string.file_job_error_no_space)
     } else {
@@ -531,7 +531,7 @@ private class TransferInfo(scanInfo: ScanInfo, val target: Path?) {
 
 // TODO: Make invalid file name, remount etc user actions as well.
 @Throws(InterruptedIOException::class)
-private fun FileJob.showUserAction(exception: UserActionRequiredException): Boolean =
+internal fun FileJob.showUserAction(exception: UserActionRequiredException): Boolean =
     try {
         runBlocking {
             suspendCoroutine { continuation ->
@@ -546,7 +546,7 @@ private fun FileJob.showUserAction(exception: UserActionRequiredException): Bool
     }
 
 @Throws(InterruptedIOException::class)
-private fun FileJob.showErrorDialog(
+internal fun FileJob.showErrorDialog(
     title: CharSequence,
     message: CharSequence,
     readOnlyFileStore: PosixFileStore?,
@@ -574,7 +574,7 @@ private fun FileJob.showErrorDialog(
         throw InterruptedIOException().apply { initCause(e) }
     }
 
-private fun FileJob.getReadOnlyFileStore(path: Path, exception: IOException): PosixFileStore? {
+internal fun FileJob.getReadOnlyFileStore(path: Path, exception: IOException): PosixFileStore? {
     if (exception !is ReadOnlyFileSystemException || !path.isLinuxPath) {
         return null
     }
@@ -587,7 +587,7 @@ private fun FileJob.getReadOnlyFileStore(path: Path, exception: IOException): Po
     return if (fileStore.isReadOnly) fileStore else null
 }
 
-private class ErrorResult(
+internal class ErrorResult(
     val action: FileJobErrorAction,
     val isAll: Boolean
 )
@@ -1268,7 +1268,7 @@ private fun FileJob.copyForMove(
     copyOrMove(source, target, CopyMoveType.MOVE, true, true, true, transferInfo, actionAllInfo)
 
 @Throws(IOException::class)
-private fun FileJob.moveAtomically(source: Path, target: Path) {
+internal fun FileJob.moveAtomically(source: Path, target: Path) {
     source.moveTo(target, LinkOption.NOFOLLOW_LINKS, StandardCopyOption.ATOMIC_MOVE)
 }
 
