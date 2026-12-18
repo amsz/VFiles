@@ -52,6 +52,12 @@ class VideoEditFileJob(
             is VideoEditRequest.Merge -> request.sources
             else -> listOf(request.primarySource)
         }
+        val editKind = when (request) {
+            is VideoEditRequest.Trim -> ActiveVideoEditKind.TRIM
+            is VideoEditRequest.RotateFlip -> ActiveVideoEditKind.ROTATE_FLIP
+            is VideoEditRequest.Crop -> ActiveVideoEditKind.CROP
+            is VideoEditRequest.Merge -> ActiveVideoEditKind.MERGE
+        }
         val primarySource = request.primarySource
         val hasRemoteSource = sourcePaths.any { !it.isLinuxPath }
         val isMerge = request is VideoEditRequest.Merge
@@ -96,6 +102,7 @@ class VideoEditFileJob(
         }
 
         try {
+            ActiveVideoEditRegistry.register(id, sourcePaths, editKind)
             postProgress(displayOutputName, 0, indeterminate = true)
 
             val tempOutput = directTempTarget?.toFile() ?: File(checkNotNull(workDir), "output.mp4")
@@ -178,6 +185,7 @@ class VideoEditFileJob(
             )
             showToastOnMain(getString(R.string.video_edit_summary_failed))
         } finally {
+            ActiveVideoEditRegistry.unregister(id)
             if (directTempTarget != null) {
                 runCatching { directTempTarget.deleteIfExists() }
                 FileJobTempCleanup.unregisterTempFile(directTempTarget)
@@ -343,6 +351,7 @@ class VideoEditFileJob(
     }
 
     private fun postProgress(fileName: String, progress: Int, indeterminate: Boolean) {
+        ActiveVideoEditRegistry.updateProgress(id, progress, indeterminate)
         val titleRes = when (request) {
             is VideoEditRequest.Trim -> R.string.file_job_video_trim_notification_title
             is VideoEditRequest.RotateFlip -> R.string.file_job_video_rotate_notification_title

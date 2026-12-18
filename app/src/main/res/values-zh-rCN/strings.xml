@@ -716,6 +716,12 @@
     <string name="video_edit_export_directory_label">导出到</string>
     <string name="video_edit_export_directory_change">更改</string>
     <string name="video_edit_export_directory_local_only">请选择本地目录</string>
+    <string name="video_edit_status_trimming">裁剪中</string>
+    <string name="video_edit_status_rotating">旋转中</string>
+    <string name="video_edit_status_cropping">裁切中</string>
+    <string name="video_edit_status_merging">合并中</string>
+    <string name="video_edit_action_cancel_processing">取消处理</string>
+    <string name="video_edit_file_locked_toast">该视频正在处理中，请稍候</string>
     <string name="settings_show_pdf_thumbnail_pre_28_title">显示 PDF 文档缩略图</string>
     <string name="settings_show_pdf_thumbnail_pre_28_summary">可能导致应用在旧版 Android 上不稳定</string>
     <string name="settings_read_remote_files_for_thumbnail_title">读取远程文件以显示缩略图</string>

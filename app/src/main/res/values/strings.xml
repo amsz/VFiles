@@ -920,6 +920,12 @@
     <string name="video_edit_export_directory_label">Export to</string>
     <string name="video_edit_export_directory_change">Change</string>
     <string name="video_edit_export_directory_local_only">Please select a local directory</string>
+    <string name="video_edit_status_trimming">Trimming</string>
+    <string name="video_edit_status_rotating">Rotating</string>
+    <string name="video_edit_status_cropping">Cropping</string>
+    <string name="video_edit_status_merging">Merging</string>
+    <string name="video_edit_action_cancel_processing">Cancel processing</string>
+    <string name="video_edit_file_locked_toast">This video is currently being processed</string>
     <string name="settings_show_pdf_thumbnail_pre_28_title">Show thumbnail for PDF documents</string>
     <string name="settings_show_pdf_thumbnail_pre_28_summary">Might make the app unstable on older versions of Android</string>
     <string name="settings_read_remote_files_for_thumbnail_title">Read remote files for thumbnail</string>

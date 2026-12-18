@@ -18,6 +18,7 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -76,6 +78,9 @@ import me.zhanghai.android.files.file.fileSize
 import me.zhanghai.android.files.file.formatShort
 import me.zhanghai.android.files.file.iconRes
 import me.zhanghai.android.files.file.isApk
+import me.zhanghai.android.files.filejob.ActiveVideoEditKind
+import me.zhanghai.android.files.filejob.ActiveVideoEditState
+import me.zhanghai.android.files.filejob.FileJobService
 import me.zhanghai.android.files.provider.archive.ZipArchiveEditor
 import me.zhanghai.android.files.imagecompress.ImageFormatDetector
 import me.zhanghai.android.files.provider.archive.isArchivePath
@@ -146,7 +151,8 @@ fun FileListItem(
     onLongClick: () -> Unit,
     onIconClick: () -> Unit,
     actions: FileItemActions,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activeVideoEdit: ActiveVideoEditState? = null
 ) {
     val controls = remember { FileItemControls() }
     Row(
@@ -177,7 +183,12 @@ fun FileListItem(
                 ellipsize = nameEllipsize,
                 style = MaterialTheme.typography.bodyLarge
             )
-            if (description != null) {
+            if (activeVideoEdit != null) {
+                VideoEditActiveStatusRow(
+                    state = activeVideoEdit,
+                    description = description
+                )
+            } else if (description != null) {
                 Text(
                     text = description,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -191,6 +202,7 @@ fun FileListItem(
             file = file,
             isEnabled = isEnabled,
             isPicking = isPicking,
+            activeVideoEdit = activeVideoEdit,
             actions = actions,
             controls = controls,
             modifier = Modifier.padding(
@@ -214,7 +226,8 @@ fun FileGridItem(
     onLongClick: () -> Unit,
     onIconClick: () -> Unit,
     actions: FileItemActions,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activeVideoEdit: ActiveVideoEditState? = null
 ) {
     val controls = remember { FileItemControls() }
     val shape = GRID_ITEM_SHAPE
@@ -234,6 +247,7 @@ fun FileGridItem(
         val thumbnailMargin = dimensionResource(R.dimen.screen_edge_margin) - 4.dp
         FileGridThumbnail(
             file = file,
+            activeVideoEdit = activeVideoEdit,
             modifier = Modifier.padding(
                 start = thumbnailMargin, top = thumbnailMargin, end = thumbnailMargin
             )
@@ -270,6 +284,7 @@ fun FileGridItem(
                 file = file,
                 isEnabled = isEnabled,
                 isPicking = isPicking,
+                activeVideoEdit = activeVideoEdit,
                 actions = actions,
                 controls = controls,
                 modifier = Modifier.padding(end = iconMargin - 4.dp)
@@ -463,7 +478,11 @@ private fun fileBadgeIconRes(file: FileItem): Int? {
 
 // A folder outline for directories, otherwise the thumbnail of the file, or its type icon.
 @Composable
-private fun FileGridThumbnail(file: FileItem, modifier: Modifier = Modifier) {
+private fun FileGridThumbnail(
+    file: FileItem,
+    activeVideoEdit: ActiveVideoEditState? = null,
+    modifier: Modifier = Modifier
+) {
     val shape = GRID_THUMBNAIL_SHAPE
     val isDirectory = file.attributes.isDirectory
     Box(
@@ -529,6 +548,95 @@ private fun FileGridThumbnail(file: FileItem, modifier: Modifier = Modifier) {
                 onSuccess = { isThumbnailShown = true }
             )
         }
+        if (activeVideoEdit != null) {
+            VideoEditGridBadge(
+                state = activeVideoEdit,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun videoEditStatusLabel(state: ActiveVideoEditState): String {
+    val action = stringResource(
+        when (state.kind) {
+            ActiveVideoEditKind.TRIM -> R.string.video_edit_status_trimming
+            ActiveVideoEditKind.ROTATE_FLIP -> R.string.video_edit_status_rotating
+            ActiveVideoEditKind.CROP -> R.string.video_edit_status_cropping
+            ActiveVideoEditKind.MERGE -> R.string.video_edit_status_merging
+        }
+    )
+    return if (state.indeterminate) "$action…" else "$action ${state.progress}%"
+}
+
+@Composable
+private fun VideoEditActiveStatusRow(
+    state: ActiveVideoEditState,
+    description: String?
+) {
+    val statusText = videoEditStatusLabel(state)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (state.indeterminate) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(12.dp),
+                strokeWidth = 1.8.dp
+            )
+        } else {
+            CircularProgressIndicator(
+                progress = { state.progress / 100f },
+                modifier = Modifier.size(12.dp),
+                strokeWidth = 1.8.dp
+            )
+        }
+        Text(
+            text = if (description != null) "$statusText · $description" else statusText,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium
+        )
+    }
+}
+
+@Composable
+private fun VideoEditGridBadge(
+    state: ActiveVideoEditState,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color.Black.copy(alpha = 0.72f))
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (state.indeterminate) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(11.dp),
+                color = Color.White,
+                strokeWidth = 1.6.dp
+            )
+        } else {
+            CircularProgressIndicator(
+                progress = { state.progress / 100f },
+                modifier = Modifier.size(11.dp),
+                color = Color.White,
+                strokeWidth = 1.6.dp
+            )
+        }
+        Text(
+            text = videoEditStatusLabel(state),
+            color = Color.White,
+            maxLines = 1,
+            style = MaterialTheme.typography.labelSmall
+        )
     }
 }
 
@@ -537,6 +645,7 @@ private fun FileItemMenuButton(
     file: FileItem,
     isEnabled: Boolean,
     isPicking: Boolean,
+    activeVideoEdit: ActiveVideoEditState?,
     actions: FileItemActions,
     controls: FileItemControls,
     modifier: Modifier = Modifier
@@ -575,7 +684,11 @@ private fun FileItemMenuButton(
             RoundedDropdownMenu(
                 expanded = controls.isMenuShown,
                 onDismissRequest = { controls.isMenuShown = false }
-            ) { FileItemMenuItems(file, isPicking, actions) { controls.isMenuShown = false } }
+            ) {
+                FileItemMenuItems(file, isPicking, activeVideoEdit, actions) {
+                    controls.isMenuShown = false
+                }
+            }
         }
     }
 }
@@ -584,49 +697,73 @@ private fun FileItemMenuButton(
 private fun FileItemMenuItems(
     file: FileItem,
     isPicking: Boolean,
+    activeVideoEdit: ActiveVideoEditState?,
     actions: FileItemActions,
     dismiss: () -> Unit
 ) {
     @Composable
-    fun Item(@DrawableRes iconRes: Int, title: String, onClick: (FileItem) -> Unit) {
-        MenuItem(iconRes, title) {
+    fun Item(
+        @DrawableRes iconRes: Int,
+        title: String,
+        enabled: Boolean = true,
+        onClick: (FileItem) -> Unit
+    ) {
+        MenuItem(iconRes, title, enabled = enabled) {
             dismiss()
             onClick(file)
         }
     }
 
+    val isVideoEditing = activeVideoEdit != null
     val isReadOnly = file.path.fileSystem.isReadOnly
     val isArchivePath = file.path.isArchivePath
+    if (activeVideoEdit != null) {
+        MenuItem(
+            R.drawable.close_icon_white_24dp,
+            stringResource(R.string.video_edit_action_cancel_processing)
+        ) {
+            dismiss()
+            FileJobService.cancelJob(activeVideoEdit.jobId)
+        }
+        MenuDivider()
+    }
     Item(
         R.drawable.open_with_icon_control_normal_24dp,
         stringResource(R.string.file_item_action_open_with),
-        actions::openFileWith
+        onClick = actions::openFileWith
     )
     if (!isPicking || !isReadOnly) {
         MenuDivider()
     }
     if (!isPicking && !isReadOnly) {
         Item(
-            R.drawable.cut_icon_control_normal_24dp, stringResource(R.string.cut), actions::cutFile
+            R.drawable.cut_icon_control_normal_24dp,
+            stringResource(R.string.cut),
+            enabled = !isVideoEditing,
+            onClick = actions::cutFile
         )
     }
     if (!isPicking) {
         Item(
             R.drawable.copy_icon_control_normal_24dp,
             stringResource(if (isArchivePath) R.string.file_item_action_extract else R.string.copy),
-            actions::copyFile
+            onClick = actions::copyFile
         )
     }
     if (!isReadOnly) {
         Item(
-            R.drawable.rename_icon_control_normal_24dp, stringResource(R.string.rename),
-            actions::showRenameFileDialog
+            R.drawable.rename_icon_control_normal_24dp,
+            stringResource(R.string.rename),
+            enabled = !isVideoEditing,
+            onClick = actions::showRenameFileDialog
         )
     }
     if (!isReadOnly || ZipArchiveEditor.isEditableZipEntry(file.path)) {
         Item(
-            R.drawable.delete_icon_control_normal_24dp, stringResource(R.string.delete),
-            actions::confirmDeleteFile
+            R.drawable.delete_icon_control_normal_24dp,
+            stringResource(R.string.delete),
+            enabled = !isVideoEditing,
+            onClick = actions::confirmDeleteFile
         )
     }
     if (file.isArchiveFile || !isArchivePath) {
@@ -635,13 +772,15 @@ private fun FileItemMenuItems(
     if (file.isArchiveFile) {
         Item(
             R.drawable.extract_icon_control_normal_24dp,
-            stringResource(R.string.file_item_action_extract), actions::extractFile
+            stringResource(R.string.file_item_action_extract),
+            onClick = actions::extractFile
         )
     }
     if (!isArchivePath) {
         Item(
             R.drawable.archive_icon_control_normal_24dp,
-            stringResource(R.string.file_item_action_archive), actions::showCreateArchiveDialog
+            stringResource(R.string.file_item_action_archive),
+            onClick = actions::showCreateArchiveDialog
         )
     }
     if (!isReadOnly && !isArchivePath &&
@@ -650,39 +789,45 @@ private fun FileItemMenuItems(
         Item(
             R.drawable.compress_image_icon_control_normal_24dp,
             stringResource(R.string.file_item_action_compress_images),
-            actions::showCompressImagesDialog
+            onClick = actions::showCompressImagesDialog
         )
     }
     if (!isReadOnly && !isArchivePath && VideoFormatDetector.isEditableVideo(file)) {
         Item(
             R.drawable.video_edit_icon_control_normal_24dp,
             stringResource(R.string.file_item_action_edit_video),
-            actions::editVideo
+            enabled = !isVideoEditing,
+            onClick = actions::editVideo
         )
     }
     MenuDivider()
     Item(
-        R.drawable.share_icon_control_normal_24dp, stringResource(R.string.share),
-        actions::shareFile
+        R.drawable.share_icon_control_normal_24dp,
+        stringResource(R.string.share),
+        onClick = actions::shareFile
     )
     Item(
         R.drawable.copy_path_icon_control_normal_24dp,
-        stringResource(R.string.file_item_action_copy_path), actions::copyPath
+        stringResource(R.string.file_item_action_copy_path),
+        onClick = actions::copyPath
     )
     MenuDivider()
     if (file.attributes.isDirectory) {
         Item(
             R.drawable.bookmark_icon_control_normal_24dp,
-            stringResource(R.string.file_item_action_add_bookmark), actions::addBookmark
+            stringResource(R.string.file_item_action_add_bookmark),
+            onClick = actions::addBookmark
         )
     }
     Item(
         R.drawable.shortcut_icon_control_normal_24dp,
-        stringResource(R.string.file_item_action_create_shortcut), actions::createShortcut
+        stringResource(R.string.file_item_action_create_shortcut),
+        onClick = actions::createShortcut
     )
     MenuDivider()
     Item(
         R.drawable.information_icon_control_normal_24dp,
-        stringResource(R.string.file_item_action_properties), actions::showPropertiesDialog
+        stringResource(R.string.file_item_action_properties),
+        onClick = actions::showPropertiesDialog
     )
 }

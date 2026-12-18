@@ -67,6 +67,7 @@ import me.zhanghai.android.files.file.isApk
 import me.zhanghai.android.files.file.isAudio
 import me.zhanghai.android.files.file.isImage
 import me.zhanghai.android.files.file.treeDocumentUri
+import me.zhanghai.android.files.filejob.ActiveVideoEditRegistry
 import me.zhanghai.android.files.filejob.FileJobService
 import me.zhanghai.android.files.music.MusicPlayerActivity
 import me.zhanghai.android.files.navigation.BookmarkDirectories
@@ -466,11 +467,20 @@ class FileListController(
         putExtras(intent, paths, position)
     }
 
+    private fun blockIfVideoEditing(paths: Collection<Path>): Boolean {
+        if (ActiveVideoEditRegistry.hasAnyEditing(paths)) {
+            activity.showToast(R.string.video_edit_file_locked_toast)
+            return true
+        }
+        return false
+    }
+
     override fun cutFile(file: FileItem) {
         cutFiles(fileItemSetOf(file))
     }
 
     fun cutFiles(files: FileItemSet) {
+        if (blockIfVideoEditing(makePathListForJob(files))) return
         viewModel.addToPasteState(false, files)
         viewModel.selectFiles(files, false)
     }
@@ -490,6 +500,7 @@ class FileListController(
 
     fun confirmDeleteFiles(files: FileItemSet) {
         val paths = makePathListForJob(files)
+        if (blockIfVideoEditing(paths)) return
         if (TrashManager.canTrashAll(paths)) {
             viewModel.selectFiles(files, false)
             activity.lifecycleScope.launch {
@@ -528,6 +539,7 @@ class FileListController(
 
     fun deleteFiles(files: FileItemSet) {
         val paths = makePathListForJob(files)
+        if (blockIfVideoEditing(paths)) return
         if (paths.all { ZipArchiveEditor.isEditableZipEntry(it) }) {
             viewModel.selectFiles(files, false)
             activity.lifecycleScope.launch {
@@ -546,6 +558,7 @@ class FileListController(
     }
 
     override fun showRenameFileDialog(file: FileItem) {
+        if (blockIfVideoEditing(listOf(file.path))) return
         dialog = FileListDialog.RenameFile(file)
     }
 
@@ -585,6 +598,7 @@ class FileListController(
     }
 
     override fun editVideo(file: FileItem) {
+        if (blockIfVideoEditing(listOf(file.path))) return
         activity.startActivitySafe(VideoEditorActivity.createEditIntent(activity, file.path))
         viewModel.selectFile(file, false)
     }
@@ -592,6 +606,7 @@ class FileListController(
     fun mergeVideos(files: FileItemSet) {
         val paths = makePathListForJob(files)
         if (paths.size < 2) return
+        if (blockIfVideoEditing(paths)) return
         activity.startActivitySafe(VideoEditorActivity.createMergeIntent(activity, paths))
         viewModel.selectFiles(files, false)
     }

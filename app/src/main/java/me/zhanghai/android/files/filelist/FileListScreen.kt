@@ -132,6 +132,7 @@ import kotlinx.coroutines.launch
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.LocalNavigator
 import me.zhanghai.android.files.file.FileItem
+import me.zhanghai.android.files.filejob.ActiveVideoEditRegistry
 import me.zhanghai.android.files.file.fileSize
 import me.zhanghai.android.files.file.formatShort
 import me.zhanghai.android.files.music.MiniMusicPlayer
@@ -1285,6 +1286,7 @@ private fun FileGrid(
     val nameEllipsize by Settings.FILE_NAME_ELLIPSIZE.flow.collectAsState()
     val isAnimationEnabled by Settings.FILE_LIST_ANIMATION.flow.collectAsState()
     val isCompactMode by Settings.COMPACT_MODE.flow.collectAsState()
+    val activeVideoEdits by ActiveVideoEditRegistry.activeEdits.collectAsStateWithLifecycle()
     // Files appear with an animation when a new list is shown, not when it's only updated.
     val appearance = remember(currentPath, isSearching, viewType, sortOptions) {
         ListAppearance(isAnimationEnabled)
@@ -1357,6 +1359,7 @@ private fun FileGrid(
                                 }
                             }
                     }
+                    val activeVideoEdit = activeVideoEdits[file.path]
                     when (viewType) {
                         FileViewType.LIST ->
                             FileListItem(
@@ -1372,6 +1375,7 @@ private fun FileGrid(
                                 } else {
                                     descriptions.getOrPut(file) { file.formatDescription(context) }
                                 },
+                                activeVideoEdit = activeVideoEdit,
                                 onClick = { controller.onFileClick(file) },
                                 onLongClick = { controller.onFileLongClick(file) },
                                 onIconClick = { controller.toggleFileSelection(file) },
@@ -1386,6 +1390,7 @@ private fun FileGrid(
                                 isCompactMode = isCompactMode,
                                 isEnabled = isEnabled,
                                 isPicking = pickOptions != null,
+                                activeVideoEdit = activeVideoEdit,
                                 onClick = { controller.onFileClick(file) },
                                 onLongClick = { controller.onFileLongClick(file) },
                                 onIconClick = { controller.toggleFileSelection(file) },
