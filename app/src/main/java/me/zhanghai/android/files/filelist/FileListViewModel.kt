@@ -67,6 +67,7 @@ class FileListViewModel : ViewModel() {
         if (trail.value?.currentPath != path) {
             _pathSettings.value = PathSettingsHolder(path)
         }
+        clearSelectedFiles()
         trail.value = trailData
         // Each new trail lists its directory again, even if it's the same one.
         loadFileList()
