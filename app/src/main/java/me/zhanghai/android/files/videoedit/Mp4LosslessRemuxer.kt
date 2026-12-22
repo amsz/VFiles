@@ -168,11 +168,17 @@ object Mp4LosslessRemuxer {
         endMs: Long,
         onProgress: (Int) -> Unit
     ) {
+        val safeStartMs = startMs.coerceAtLeast(0L)
+        val endUs = if (endMs == Long.MAX_VALUE) {
+            Long.MAX_VALUE
+        } else {
+            endMs.coerceAtLeast(safeStartMs + 100L) * 1000L
+        }
         remuxSingle(
             input = inputFromPath(inputPath),
             outputFile = outputFile,
-            startUs = startMs.coerceAtLeast(0L) * 1000L,
-            endUs = endMs.coerceAtLeast(startMs + 100L) * 1000L,
+            startUs = safeStartMs * 1000L,
+            endUs = endUs,
             deltaRotationClockwise = 0,
             onProgress = onProgress
         )
@@ -186,11 +192,17 @@ object Mp4LosslessRemuxer {
         endMs: Long,
         onProgress: (Int) -> Unit
     ) {
+        val safeStartMs = startMs.coerceAtLeast(0L)
+        val endUs = if (endMs == Long.MAX_VALUE) {
+            Long.MAX_VALUE
+        } else {
+            endMs.coerceAtLeast(safeStartMs + 100L) * 1000L
+        }
         remuxSingle(
             input = inputFromFile(inputFile),
             outputFile = outputFile,
-            startUs = startMs.coerceAtLeast(0L) * 1000L,
-            endUs = endMs.coerceAtLeast(startMs + 100L) * 1000L,
+            startUs = safeStartMs * 1000L,
+            endUs = endUs,
             deltaRotationClockwise = 0,
             onProgress = onProgress
         )
@@ -450,7 +462,7 @@ object Mp4LosslessRemuxer {
                     writeClipSample(track, data, size, timeUs, flags)
                 } else if (track.trackType == C.TRACK_TYPE_AUDIO && muxerAudioTrackId >= 0) {
                     if (videoAnchorUs == C.TIME_UNSET) {
-                        if (pendingAudio.size < 128) {
+                        if (pendingAudio.size < 512) {
                             pendingAudio.add(BufferedSample(track, data.copyOf(size), size, timeUs, flags))
                         }
                         return
@@ -572,8 +584,8 @@ object Mp4LosslessRemuxer {
                 if (muxerTrackId < 0) return
                 val adjustedPts = (ptsUs - videoAnchorUs).coerceAtLeast(0L)
                 val finalPts = if (track.trackType == C.TRACK_TYPE_AUDIO) {
-                    val coerced = if (track.lastWrittenPtsUs != C.TIME_UNSET && adjustedPts < track.lastWrittenPtsUs) {
-                        track.lastWrittenPtsUs
+                    val coerced = if (track.lastWrittenPtsUs != C.TIME_UNSET && adjustedPts <= track.lastWrittenPtsUs) {
+                        track.lastWrittenPtsUs + 1L
                     } else {
                         adjustedPts
                     }
@@ -651,7 +663,7 @@ object Mp4LosslessRemuxer {
                     writeSampleToMuxer(track, data, size, timeUs, flags)
                 } else {
                     if (videoAnchorUs == C.TIME_UNSET) {
-                        if (pendingAudioSamples.size < 128) {
+                        if (pendingAudioSamples.size < 512) {
                             pendingAudioSamples.add(
                                 BufferedSample(track, data.copyOf(size), size, timeUs, flags)
                             )

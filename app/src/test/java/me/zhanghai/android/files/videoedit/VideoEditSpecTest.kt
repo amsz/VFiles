@@ -147,4 +147,43 @@ class VideoEditSpecTest {
         assertFalse(VideoFormatDetector.isEditableVideoFileName("photo.jpg"))
         assertFalse(VideoFormatDetector.isEditableVideoFileName("README"))
     }
+
+    @Test
+    fun resolveSafeTrimRangeHandlesEndOfSourceAndBoundaryClamping() {
+        val mid = VideoTransformEngine.resolveSafeTrimRangeMs(
+            startMs = 2_000L,
+            endMs = 8_000L,
+            durationMs = 10_000L
+        )
+        assertEquals(2_000L, mid.startMs)
+        assertEquals(8_000L, mid.endMs)
+        assertFalse(mid.clipToEndOfSource)
+
+        val toEnd = VideoTransformEngine.resolveSafeTrimRangeMs(
+            startMs = 2_000L,
+            endMs = 10_000L,
+            durationMs = 10_000L
+        )
+        assertEquals(2_000L, toEnd.startMs)
+        assertEquals(10_000L, toEnd.endMs)
+        assertTrue(toEnd.clipToEndOfSource)
+
+        val nearEnd = VideoTransformEngine.resolveSafeTrimRangeMs(
+            startMs = 9_980L,
+            endMs = 10_200L,
+            durationMs = 10_000L
+        )
+        assertEquals(9_900L, nearEnd.startMs)
+        assertEquals(10_000L, nearEnd.endMs)
+        assertTrue(nearEnd.clipToEndOfSource)
+
+        val unknownDuration = VideoTransformEngine.resolveSafeTrimRangeMs(
+            startMs = -50L,
+            endMs = 20L,
+            durationMs = 0L
+        )
+        assertEquals(0L, unknownDuration.startMs)
+        assertEquals(100L, unknownDuration.endMs)
+        assertFalse(unknownDuration.clipToEndOfSource)
+    }
 }

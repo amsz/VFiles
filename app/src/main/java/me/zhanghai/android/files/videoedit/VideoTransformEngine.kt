@@ -13,6 +13,7 @@ import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
@@ -134,22 +135,23 @@ class VideoTransformEngine(private val context: Context) {
         onProgress: (Int) -> Unit
     ) {
         val meta = VideoMediaInspector.inspect(context, inputPath)
-        val safeStart = startMs.coerceAtLeast(0L)
-        val safeEnd = if (meta.durationMs > 0L) {
-            endMs.coerceIn(safeStart + 100L, meta.durationMs)
-        } else {
-            endMs.coerceAtLeast(safeStart + 100L)
-        }
+        val trimRange = resolveSafeTrimRangeMs(
+            startMs = startMs,
+            endMs = endMs,
+            durationMs = meta.durationMs
+        )
 
-        val mediaItem = MediaItem.Builder()
+        val mediaItemBuilder = MediaItem.Builder()
             .setUri(resolveInputUri(inputPath))
-            .setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder()
-                    .setStartPositionMs(safeStart)
-                    .setEndPositionMs(safeEnd)
-                    .build()
-            )
-            .build()
+        if (trimRange.startMs > 0L || !trimRange.clipToEndOfSource) {
+            val clippingBuilder = MediaItem.ClippingConfiguration.Builder()
+                .setStartPositionMs(trimRange.startMs)
+            if (!trimRange.clipToEndOfSource) {
+                clippingBuilder.setEndPositionMs(trimRange.endMs)
+            }
+            mediaItemBuilder.setClippingConfiguration(clippingBuilder.build())
+        }
+        val mediaItem = mediaItemBuilder.build()
 
         if (quickMode) {
             // Fast true-lossless MP4 keyframe remux: preserves 100% original quality, B-frames,
@@ -158,14 +160,15 @@ class VideoTransformEngine(private val context: Context) {
                 Mp4LosslessRemuxer.trimLossless(
                     inputPath = inputPath,
                     outputFile = outputFile,
-                    startMs = safeStart,
-                    endMs = safeEnd,
+                    startMs = trimRange.startMs,
+                    endMs = if (trimRange.clipToEndOfSource) Long.MAX_VALUE else trimRange.endMs,
                     onProgress = onProgress
                 )
                 true
             } catch (e: InterruptedIOException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Lossless trim failed, falling back to Transformer", e)
                 outputFile.delete()
                 false
             }
@@ -393,7 +396,8 @@ class VideoTransformEngine(private val context: Context) {
                 true
             } catch (e: InterruptedIOException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Lossless merge failed, falling back to Transformer", e)
                 outputFile.delete()
                 false
             }
@@ -487,6 +491,7 @@ class VideoTransformEngine(private val context: Context) {
                 try {
                     val builder = Transformer.Builder(context)
                         .setLooper(thread.looper)
+                        .setMaxDelayBetweenMuxerSamplesMs(MAX_DELAY_BETWEEN_MUXER_SAMPLES_MS)
                         .addListener(object : Transformer.Listener {
                             override fun onCompleted(
                                 composition: Composition,
@@ -563,8 +568,10 @@ class VideoTransformEngine(private val context: Context) {
 
             errorRef.get()?.let { err ->
                 outputFile.delete()
+                val detail = formatTransformError(err)
+                Log.e(TAG, "Video transform failed: $detail", err)
                 if (err is IOException) throw err
-                throw IOException(err.message ?: "Video transform failed", err)
+                throw IOException(detail, err)
             }
         } finally {
             thread.quitSafely()
@@ -648,6 +655,60 @@ class VideoTransformEngine(private val context: Context) {
                 }
                 runCatching { muxer.release() }
             }
+        }
+    }
+
+    internal data class TrimRangeMs(
+        val startMs: Long,
+        val endMs: Long,
+        val clipToEndOfSource: Boolean
+    )
+
+    companion object {
+        private const val TAG = "VideoTransformEngine"
+        private const val MIN_TRIM_DURATION_MS = 100L
+        private const val END_OF_SOURCE_TOLERANCE_MS = 50L
+        private const val MAX_DELAY_BETWEEN_MUXER_SAMPLES_MS = 60_000L
+
+        internal fun resolveSafeTrimRangeMs(
+            startMs: Long,
+            endMs: Long,
+            durationMs: Long
+        ): TrimRangeMs {
+            if (durationMs > 0L) {
+                val maxStart = (durationMs - MIN_TRIM_DURATION_MS).coerceAtLeast(0L)
+                val safeStart = startMs.coerceIn(0L, maxStart)
+                val minEnd = (safeStart + MIN_TRIM_DURATION_MS).coerceAtMost(durationMs)
+                val safeEnd = endMs.coerceIn(minEnd, durationMs)
+                val clipToEndOfSource = safeEnd >= durationMs - END_OF_SOURCE_TOLERANCE_MS
+                return TrimRangeMs(
+                    startMs = safeStart,
+                    endMs = safeEnd,
+                    clipToEndOfSource = clipToEndOfSource
+                )
+            }
+            val safeStart = startMs.coerceAtLeast(0L)
+            val safeEnd = endMs.coerceAtLeast(safeStart + MIN_TRIM_DURATION_MS)
+            return TrimRangeMs(
+                startMs = safeStart,
+                endMs = safeEnd,
+                clipToEndOfSource = false
+            )
+        }
+
+        private fun formatTransformError(err: Throwable): String {
+            if (err is ExportException) {
+                val codeName = err.errorCodeName
+                val rootCause = generateSequence<Throwable>(err.cause) { it.cause }.lastOrNull()
+                val causeDetail = rootCause?.message?.takeIf { it.isNotBlank() }
+                    ?: err.message?.takeIf { it.isNotBlank() }
+                return if (causeDetail != null && !causeDetail.contains(codeName)) {
+                    "$codeName: $causeDetail"
+                } else {
+                    causeDetail ?: codeName
+                }
+            }
+            return err.message?.takeIf { it.isNotBlank() } ?: "Video transform failed"
         }
     }
 }
