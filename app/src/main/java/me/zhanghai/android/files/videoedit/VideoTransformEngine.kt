@@ -198,21 +198,23 @@ class VideoTransformEngine(private val context: Context) {
         }
 
         // Slow Trim: full hardware re-encode with explicit quality target bitrate.
-        val evenW = VideoEditGeometry.toEvenDimension(meta.displayWidth.takeIf { it > 0 } ?: 1280)
-        val evenH = VideoEditGeometry.toEvenDimension(meta.displayHeight.takeIf { it > 0 } ?: 720)
+        val hasValidSize = meta.displayWidth > 0 && meta.displayHeight > 0
+        val evenW = VideoEditGeometry.toEvenDimension(if (hasValidSize) meta.displayWidth else 1280)
+        val evenH = VideoEditGeometry.toEvenDimension(if (hasValidSize) meta.displayHeight else 720)
         val targetBitrate = quality.resolveTargetVideoBitrateBps(
             width = evenW,
             height = evenH,
             frameRate = meta.frameRate,
             sourceBitrateBps = meta.bitrateBps
         )
-        // Attaching Presentation ensures Transformer runs the hardware video encoder so the
-        // chosen HIGH/MEDIUM/LOW quality bitrate is always respected instead of remux-bypassed.
-        val presentation = Presentation.createForWidthAndHeight(
-            evenW,
-            evenH,
-            Presentation.LAYOUT_SCALE_TO_FIT
-        )
+        // Use createForShortSide with even rounding on the unset side instead of locking both width
+        // and height: this ensures Transformer runs the hardware video encoder (respecting the
+        // chosen HIGH/MEDIUM/LOW quality bitrate) while preserving the decoded frame's exact
+        // display aspect ratio even for non-1:1 SAR, mismatched rotation metadata, or missing
+        // retriever dimensions.
+        val shortSide = if (hasValidSize) minOf(evenW, evenH) else 720
+        val presentation = Presentation.createForShortSide(shortSide)
+            .copyWithUnsetSideRoundedTo(2)
         val edited = EditedMediaItem.Builder(mediaItem)
             .setEffects(Effects(emptyList(), listOf<Effect>(presentation)))
             .build()
@@ -491,6 +493,7 @@ class VideoTransformEngine(private val context: Context) {
                 try {
                     val builder = Transformer.Builder(context)
                         .setLooper(thread.looper)
+                        .setMuxerFactory(TolerantMp4MuxerFactory())
                         .setMaxDelayBetweenMuxerSamplesMs(MAX_DELAY_BETWEEN_MUXER_SAMPLES_MS)
                         .addListener(object : Transformer.Listener {
                             override fun onCompleted(

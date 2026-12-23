@@ -70,7 +70,8 @@ object Mp4LosslessRemuxer {
     private data class Mp4TrackHeaderInfo(
         val videoFormat: Format,
         val audioFormat: Format?,
-        val durationUs: Long
+        val durationUs: Long,
+        val aspectInfo: Mp4VideoAspectInfo? = null
     )
 
     private data class RemuxInput(
@@ -337,6 +338,16 @@ object Mp4LosslessRemuxer {
             muxer = null
             fos.close()
             fos = null
+
+            val patchTarget = Mp4AspectRatioPatcher.resolvePatchTarget(
+                sourceInfo = first.aspectInfo,
+                codedWidth = first.videoFormat.width,
+                codedHeight = first.videoFormat.height,
+                formatPixelWidthHeightRatio = first.videoFormat.pixelWidthHeightRatio
+            )
+            if (patchTarget != null && !Mp4AspectRatioPatcher.patchOutputFile(outputFile, patchTarget)) {
+                throw IOException("Failed to preserve MP4 aspect ratio metadata")
+            }
             onProgress(100)
         } catch (e: Throwable) {
             runCatching { muxer?.close() }
@@ -717,6 +728,17 @@ object Mp4LosslessRemuxer {
                 throw IOException("Unsupported video MIME for lossless MP4 remux: $videoMime")
             }
 
+            val aspectInfo = Mp4AspectRatioPatcher.inspect(dataSource, uri, fileLength)
+            if (aspectInfo?.hasNonRigidMatrix == true) {
+                throw IOException("Non-rigid tkhd transform matrix requires re-encode")
+            }
+            val patchTarget = Mp4AspectRatioPatcher.resolvePatchTarget(
+                sourceInfo = aspectInfo,
+                codedWidth = videoFormat.width,
+                codedHeight = videoFormat.height,
+                formatPixelWidthHeightRatio = videoFormat.pixelWidthHeightRatio
+            )
+
             val audioTrack = tracks.values.firstOrNull {
                 it.trackType == C.TRACK_TYPE_AUDIO &&
                     it.format?.sampleMimeType in Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES
@@ -775,6 +797,10 @@ object Mp4LosslessRemuxer {
             muxer = null
             fos.close()
             fos = null
+
+            if (patchTarget != null && !Mp4AspectRatioPatcher.patchOutputFile(outputFile, patchTarget)) {
+                throw IOException("Failed to preserve MP4 aspect ratio metadata")
+            }
             onProgress(100)
         } catch (e: Throwable) {
             runCatching { muxer?.close() }
@@ -841,7 +867,8 @@ object Mp4LosslessRemuxer {
             val audioFormat = tracks.values.firstOrNull { it.trackType == C.TRACK_TYPE_AUDIO }?.format
             val durationUs = checkNotNull(seekMap).durationUs
                 .takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
-            return Mp4TrackHeaderInfo(videoFormat, audioFormat, durationUs)
+            val aspectInfo = Mp4AspectRatioPatcher.inspect(dataSource, uri, length)
+            return Mp4TrackHeaderInfo(videoFormat, audioFormat, durationUs, aspectInfo)
         } finally {
             runCatching { extractor.release() }
             input.releaseDataSource(dataSource)
@@ -851,9 +878,13 @@ object Mp4LosslessRemuxer {
     private fun checkHeadersCompatible(headers: List<Mp4TrackHeaderInfo>): FastMergeCheckResult {
         val base = headers.first()
         val baseV = base.videoFormat
-        if (baseV.sampleMimeType !in Mp4Muxer.SUPPORTED_VIDEO_SAMPLE_MIME_TYPES) {
+        if (baseV.sampleMimeType !in Mp4Muxer.SUPPORTED_VIDEO_SAMPLE_MIME_TYPES ||
+            base.aspectInfo?.hasNonRigidMatrix == true
+        ) {
             return FastMergeCheckResult(false, FastMergeIncompatibleReason.VIDEO_PARAMS_MISMATCH)
         }
+        val baseSar = base.aspectInfo?.effectivePixelWidthHeightRatio(baseV.pixelWidthHeightRatio)
+            ?: baseV.pixelWidthHeightRatio
         val baseA = base.audioFormat
         if (baseA != null && baseA.sampleMimeType !in Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES) {
             return FastMergeCheckResult(false, FastMergeIncompatibleReason.AUDIO_PARAMS_MISMATCH)
@@ -862,10 +893,14 @@ object Mp4LosslessRemuxer {
         for (i in 1 until headers.size) {
             val h = headers[i]
             val v = h.videoFormat
-            val videoMatch = v.sampleMimeType == baseV.sampleMimeType &&
+            val vSar = h.aspectInfo?.effectivePixelWidthHeightRatio(v.pixelWidthHeightRatio)
+                ?: v.pixelWidthHeightRatio
+            val videoMatch = h.aspectInfo?.hasNonRigidMatrix != true &&
+                v.sampleMimeType == baseV.sampleMimeType &&
                 v.codecs == baseV.codecs &&
                 v.width == baseV.width &&
                 v.height == baseV.height &&
+                kotlin.math.abs(vSar - baseSar) <= Mp4VideoAspectInfo.SAR_EPSILON &&
                 ((v.rotationDegrees % 360) + 360) % 360 == ((baseV.rotationDegrees % 360) + 360) % 360 &&
                 v.colorInfo == baseV.colorInfo &&
                 initDataEquals(v.initializationData, baseV.initializationData)

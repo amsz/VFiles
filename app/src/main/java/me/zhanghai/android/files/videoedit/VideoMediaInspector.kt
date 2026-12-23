@@ -16,6 +16,8 @@ import java8.nio.file.Path
 import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.provider.linux.isLinuxPath
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 data class VideoMetadata(
     val durationMs: Long,
@@ -24,23 +26,37 @@ data class VideoMetadata(
     val rotationDegrees: Int,
     val bitrateBps: Int,
     val frameRate: Float,
-    val hasAudio: Boolean
+    val hasAudio: Boolean,
+    val pixelWidthHeightRatio: Float = 1f
 ) {
+    private val sarAdjustedWidth: Int
+        get() {
+            if (rawWidth <= 0) return 0
+            val sar = pixelWidthHeightRatio
+            if (!sar.isFinite() || sar <= 0f || abs(sar - 1f) <= Mp4VideoAspectInfo.SAR_EPSILON) {
+                return rawWidth
+            }
+            return (rawWidth * sar).roundToInt().coerceAtLeast(1)
+        }
+
     val displayWidth: Int
-        get() = if (rotationDegrees % 180 == 90) rawHeight else rawWidth
+        get() = if (rotationDegrees % 180 == 90) rawHeight else sarAdjustedWidth
 
     val displayHeight: Int
-        get() = if (rotationDegrees % 180 == 90) rawWidth else rawHeight
+        get() = if (rotationDegrees % 180 == 90) sarAdjustedWidth else rawHeight
 }
 
 object VideoMediaInspector {
     fun inspect(context: Context, uri: Uri): VideoMetadata {
         val retriever = MediaMetadataRetriever()
-        return try {
+        val base = try {
             retriever.setDataSource(context, uri)
             readRetrieverMetadata(retriever)
         } finally {
             runCatching { retriever.release() }
+        }
+        return enrichWithExtractor(base) { extractor ->
+            extractor.setDataSource(context, uri, null)
         }
     }
 
@@ -48,72 +64,85 @@ object VideoMediaInspector {
         if (path.isLinuxPath) {
             return inspect(path.toFile())
         }
-        val uri = path.fileProviderUri
-        var meta = inspect(context, uri)
-        if (meta.frameRate <= 0f || !meta.hasAudio) {
-            val extractor = MediaExtractor()
-            try {
-                extractor.setDataSource(context, uri, null)
-                var fps = meta.frameRate
-                var hasAudio = meta.hasAudio
-                for (i in 0 until extractor.trackCount) {
-                    val format = extractor.getTrackFormat(i)
-                    val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
-                    if (mime.startsWith("video/") && fps <= 0f) {
-                        fps = extractFrameRate(format)
-                    } else if (mime.startsWith("audio/")) {
-                        hasAudio = true
-                    }
-                }
-                meta = meta.copy(
-                    frameRate = if (fps > 0f) fps else 30f,
-                    hasAudio = hasAudio
-                )
-            } catch (_: Exception) {
-                // Keep retriever values.
-            } finally {
-                runCatching { extractor.release() }
-            }
-        }
-        return meta
+        return inspect(context, path.fileProviderUri)
     }
 
     fun inspect(file: File): VideoMetadata {
         val retriever = MediaMetadataRetriever()
-        var meta = try {
+        val base = try {
             retriever.setDataSource(file.absolutePath)
             readRetrieverMetadata(retriever)
         } finally {
             runCatching { retriever.release() }
         }
 
-        // Supplement frame rate and audio presence from MediaExtractor when missing.
-        if (meta.frameRate <= 0f || !meta.hasAudio) {
-            val extractor = MediaExtractor()
-            try {
-                extractor.setDataSource(file.absolutePath)
-                var fps = meta.frameRate
-                var hasAudio = meta.hasAudio
-                for (i in 0 until extractor.trackCount) {
-                    val format = extractor.getTrackFormat(i)
-                    val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
-                    if (mime.startsWith("video/") && fps <= 0f) {
-                        fps = extractFrameRate(format)
-                    } else if (mime.startsWith("audio/")) {
-                        hasAudio = true
-                    }
-                }
-                meta = meta.copy(
-                    frameRate = if (fps > 0f) fps else 30f,
-                    hasAudio = hasAudio
-                )
-            } catch (_: Exception) {
-                // Keep retriever values.
-            } finally {
-                runCatching { extractor.release() }
+        var meta = enrichWithExtractor(base) { extractor ->
+            extractor.setDataSource(file.absolutePath)
+        }
+        if (abs(meta.pixelWidthHeightRatio - 1f) <= Mp4VideoAspectInfo.SAR_EPSILON) {
+            val mp4Sar = Mp4AspectRatioPatcher.inspect(file)?.effectivePixelWidthHeightRatio(1f)
+            if (mp4Sar != null && mp4Sar.isFinite() && mp4Sar > 0f &&
+                abs(mp4Sar - 1f) > Mp4VideoAspectInfo.SAR_EPSILON
+            ) {
+                meta = meta.copy(pixelWidthHeightRatio = mp4Sar)
             }
         }
         return meta
+    }
+
+    private inline fun enrichWithExtractor(
+        base: VideoMetadata,
+        setSource: (MediaExtractor) -> Unit
+    ): VideoMetadata {
+        val extractor = MediaExtractor()
+        return try {
+            setSource(extractor)
+            var width = base.rawWidth
+            var height = base.rawHeight
+            var rotation = base.rotationDegrees
+            var fps = base.frameRate
+            var hasAudio = base.hasAudio
+            var sar = base.pixelWidthHeightRatio
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("video/")) {
+                    if (width <= 0 && format.containsKey(MediaFormat.KEY_WIDTH)) {
+                        width = runCatching { format.getInteger(MediaFormat.KEY_WIDTH) }.getOrDefault(0)
+                    }
+                    if (height <= 0 && format.containsKey(MediaFormat.KEY_HEIGHT)) {
+                        height = runCatching { format.getInteger(MediaFormat.KEY_HEIGHT) }.getOrDefault(0)
+                    }
+                    if (rotation == 0 && format.containsKey(MediaFormat.KEY_ROTATION)) {
+                        rotation = runCatching {
+                            ((format.getInteger(MediaFormat.KEY_ROTATION) % 360) + 360) % 360
+                        }.getOrDefault(0)
+                    }
+                    val extractedFps = extractFrameRate(format)
+                    if (extractedFps > 0f && fps <= 0f) {
+                        fps = extractedFps
+                    }
+                    val extractedSar = extractPixelWidthHeightRatio(format)
+                    if (abs(extractedSar - 1f) > Mp4VideoAspectInfo.SAR_EPSILON) {
+                        sar = extractedSar
+                    }
+                } else if (mime.startsWith("audio/")) {
+                    hasAudio = true
+                }
+            }
+            base.copy(
+                rawWidth = width,
+                rawHeight = height,
+                rotationDegrees = rotation,
+                frameRate = if (fps > 0f) fps else 30f,
+                hasAudio = hasAudio,
+                pixelWidthHeightRatio = sar
+            )
+        } catch (_: Exception) {
+            base.copy(frameRate = if (base.frameRate > 0f) base.frameRate else 30f)
+        } finally {
+            runCatching { extractor.release() }
+        }
     }
 
     fun extractFilmstripThumbnails(
@@ -207,5 +236,45 @@ object VideoMediaInspector {
         return runCatching { format.getFloat(MediaFormat.KEY_FRAME_RATE) }
             .recoverCatching { format.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat() }
             .getOrDefault(0f)
+    }
+
+    private fun extractPixelWidthHeightRatio(format: MediaFormat): Float {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            format.containsKey(MediaFormat.KEY_PIXEL_ASPECT_RATIO_WIDTH) &&
+            format.containsKey(MediaFormat.KEY_PIXEL_ASPECT_RATIO_HEIGHT)
+        ) {
+            val sarW = runCatching {
+                format.getInteger(MediaFormat.KEY_PIXEL_ASPECT_RATIO_WIDTH)
+            }.getOrDefault(0)
+            val sarH = runCatching {
+                format.getInteger(MediaFormat.KEY_PIXEL_ASPECT_RATIO_HEIGHT)
+            }.getOrDefault(0)
+            if (sarW > 0 && sarH > 0) {
+                return sarW.toFloat() / sarH.toFloat()
+            }
+        }
+        if (format.containsKey("sar-width") && format.containsKey("sar-height")) {
+            val sarW = runCatching { format.getInteger("sar-width") }.getOrDefault(0)
+            val sarH = runCatching { format.getInteger("sar-height") }.getOrDefault(0)
+            if (sarW > 0 && sarH > 0) {
+                return sarW.toFloat() / sarH.toFloat()
+            }
+        }
+        if (format.containsKey("display-width") && format.containsKey("display-height") &&
+            format.containsKey(MediaFormat.KEY_WIDTH) && format.containsKey(MediaFormat.KEY_HEIGHT)
+        ) {
+            val dispW = runCatching { format.getInteger("display-width") }.getOrDefault(0)
+            val dispH = runCatching { format.getInteger("display-height") }.getOrDefault(0)
+            val codedW = runCatching { format.getInteger(MediaFormat.KEY_WIDTH) }.getOrDefault(0)
+            val codedH = runCatching { format.getInteger(MediaFormat.KEY_HEIGHT) }.getOrDefault(0)
+            if (dispW > 0 && dispH > 0 && codedW > 0 && codedH > 0) {
+                val ratio = (dispW.toDouble() / dispH.toDouble()) /
+                    (codedW.toDouble() / codedH.toDouble())
+                if (ratio.isFinite() && ratio > 0.0) {
+                    return ratio.toFloat()
+                }
+            }
+        }
+        return 1f
     }
 }
