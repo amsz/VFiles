@@ -52,6 +52,8 @@ import me.zhanghai.android.files.ui.BottomSheetListPreference
 import me.zhanghai.android.files.ui.DialogListPreference
 import me.zhanghai.android.files.ui.Preference
 import me.zhanghai.android.files.ui.PreferenceCategory
+import java8.nio.file.Paths
+import me.zhanghai.android.files.videoedit.VideoEditLogStore
 import me.zhanghai.android.files.videoedit.VideoQuality
 import java.nio.charset.Charset
 
@@ -131,6 +133,7 @@ private fun SettingsScreen() {
             OpenApkDefaultActionPreference()
             VideoQualityPreference()
             RemoteVideoExportDirectoryPreference()
+            VideoEditLogsPreference()
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
                 SettingSwitchPreference(
                     Settings.SHOW_PDF_THUMBNAIL_PRE_28,
@@ -358,5 +361,18 @@ private fun RemoteVideoExportDirectoryPreference() {
         summary = navigationRoots[path]?.getName(context) ?: path.toUserFriendlyString(),
         icon = painterResource(R.drawable.directory_icon_white_24dp),
         onClick = { launcher.launch(initialDir) }
+    )
+}
+
+@Composable
+private fun VideoEditLogsPreference() {
+    val context = LocalContext.current
+    Preference(
+        title = stringResource(R.string.settings_video_edit_logs_title),
+        icon = painterResource(R.drawable.document_icon_white_24dp),
+        onClick = {
+            val dir = VideoEditLogStore.ensureLogDirectory(context)
+            context.startActivity(FileListActivity.createViewIntent(Paths.get(dir.absolutePath)))
+        }
     )
 }

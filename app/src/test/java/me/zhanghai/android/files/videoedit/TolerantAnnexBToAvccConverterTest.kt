@@ -6,6 +6,7 @@
 package me.zhanghai.android.files.videoedit
 
 import androidx.media3.common.C
+import androidx.media3.muxer.AnnexBToAvccConverter
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -87,6 +88,38 @@ class TolerantAnnexBToAvccConverterTest {
         assertEquals(0, malformed.remaining())
         val expected = byteArrayOf(
             0x00, 0x00, 0x00, 0x06, 0x12, 0x34, 0x56, 0x78, 0x9A.toByte(), 0xBC.toByte()
+        )
+        assertArrayEquals(expected, out.toByteArray())
+    }
+
+    @Test
+    fun handlesEmbeddedTripleZeroFollowedByNonStartCodeByte() {
+        // Reproduces Media3 AnnexBUtils crash on MTK encoders: a NAL payload containing
+        // `00 00 00 02` (not a start code) causes AnnexBToAvccConverter.DEFAULT to throw
+        // IllegalStateException("Invalid Nal units").
+        val sample = byteArrayOf(
+            0x00, 0x00, 0x00, 0x01,
+            0x65, 0x88.toByte(), 0x00, 0x00, 0x00, 0x02, 0x99.toByte(),
+            0x00, 0x00, 0x00, 0x01,
+            0x41, 0x9A.toByte(), 0x01
+        )
+
+        var defaultThrew = false
+        try {
+            AnnexBToAvccConverter.DEFAULT.process(ByteBuffer.wrap(sample.copyOf()))
+        } catch (_: IllegalStateException) {
+            defaultThrew = true
+        }
+        assertTrue("Expected Media3 DEFAULT converter to throw on embedded 00 00 00 02", defaultThrew)
+
+        val input = ByteBuffer.wrap(sample.copyOf())
+        val out = TolerantAnnexBToAvccConverter.process(input)
+        assertEquals(0, input.remaining())
+        val expected = byteArrayOf(
+            0x00, 0x00, 0x00, 0x07,
+            0x65, 0x88.toByte(), 0x00, 0x00, 0x00, 0x02, 0x99.toByte(),
+            0x00, 0x00, 0x00, 0x03,
+            0x41, 0x9A.toByte(), 0x01
         )
         assertArrayEquals(expected, out.toByteArray())
     }

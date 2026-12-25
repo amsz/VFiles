@@ -48,9 +48,33 @@ internal object TolerantAnnexBToAvccConverter : AnnexBToAvccConverter {
             return inputBuffer
         }
 
-        // Fast path: standard Annex-B sample (optional leading 0x00 padding followed by 00 00 01).
-        if (startsWithAnnexBStartCode(inputBuffer)) {
-            return AnnexBToAvccConverter.DEFAULT.process(inputBuffer, byteBufferAllocator)
+        // Primary path: single-pass Annex-B start-code scanner. Unlike Media3's default
+        // AnnexBUtils.findNalUnits, this only splits on genuine 00 00 01 / 00 00 00 01 start codes
+        // and never throws "Invalid Nal units" when a hardware encoder emits embedded 00 00 00 XX
+        // (XX != 0x00, 0x01) bytes inside a NAL payload or leading non-zero bytes.
+        val ranges = findAnnexBNalRanges(inputBuffer)
+        if (ranges != null) {
+            val nalCount = ranges.size / 2
+            var totalSize = 0
+            for (i in 0 until nalCount) {
+                val start = ranges[i * 2]
+                val end = ranges[i * 2 + 1]
+                totalSize += 4 + (end - start)
+            }
+            val out = byteBufferAllocator.allocate(totalSize)
+            val src = inputBuffer.duplicate()
+            for (i in 0 until nalCount) {
+                val start = ranges[i * 2]
+                val end = ranges[i * 2 + 1]
+                val len = end - start
+                out.putInt(len)
+                src.limit(end)
+                src.position(start)
+                out.put(src)
+            }
+            out.rewind()
+            inputBuffer.position(inputBuffer.limit())
+            return out
         }
 
         // Fallback 1: sample is already valid 4-byte length-prefixed AVCC.
@@ -64,16 +88,10 @@ internal object TolerantAnnexBToAvccConverter : AnnexBToAvccConverter {
             return out
         }
 
-        // Fallback 2: non-zero leading garbage before a valid Annex-B start code.
-        val firstStartCode = findFirstAnnexBStartCode(inputBuffer)
-        if (firstStartCode >= 0) {
-            val skipped = firstStartCode - inputBuffer.position()
-            Log.w(TAG, "Skipped $skipped leading non-Annex-B byte(s) before NAL start code")
-            val sliced = inputBuffer.duplicate()
-            sliced.position(firstStartCode)
-            val out = AnnexBToAvccConverter.DEFAULT.process(sliced, byteBufferAllocator)
+        // Fallback 2: all-zero padding buffer.
+        if (isAllZero(inputBuffer)) {
             inputBuffer.position(inputBuffer.limit())
-            return out
+            return byteBufferAllocator.allocate(0)
         }
 
         // Fallback 3: wrap raw payload as a single length-prefixed NAL unit instead of crashing.
@@ -86,6 +104,73 @@ internal object TolerantAnnexBToAvccConverter : AnnexBToAvccConverter {
         out.rewind()
         inputBuffer.position(inputBuffer.limit())
         return out
+    }
+
+    /**
+     * Scans [buffer] for genuine Annex-B start codes (`00 00 01` or `00 00 00 01`) and returns a
+     * flat `[start0, end0, start1, end1, ...]` int array of non-empty NAL payload ranges, or `null`
+     * if no Annex-B start code exists in [buffer].
+     */
+    private fun findAnnexBNalRanges(buffer: ByteBuffer): IntArray? {
+        val pos = buffer.position()
+        val limit = buffer.limit()
+        var firstStartCode = findNextThreeByteStartCode(buffer, pos, limit)
+        if (firstStartCode < 0) {
+            return null
+        }
+
+        var ranges = IntArray(8)
+        var count = 0
+        var nalStart = firstStartCode + 3
+        var searchFrom = nalStart
+
+        while (searchFrom < limit) {
+            val nextStartCode = findNextThreeByteStartCode(buffer, searchFrom, limit)
+            var nalEnd = if (nextStartCode >= 0) nextStartCode else limit
+            if (nextStartCode >= 0) {
+                // Strip leading zero bytes belonging to a 4-byte start code (00 00 00 01) or
+                // Annex-B trailing_zero_8bits padding immediately preceding the next start code.
+                while (nalEnd > nalStart && buffer.get(nalEnd - 1).toInt() == 0) {
+                    nalEnd--
+                }
+            }
+            if (nalEnd > nalStart) {
+                if (count + 2 > ranges.size) {
+                    ranges = ranges.copyOf(ranges.size * 2)
+                }
+                ranges[count++] = nalStart
+                ranges[count++] = nalEnd
+            }
+            if (nextStartCode < 0) {
+                break
+            }
+            nalStart = nextStartCode + 3
+            searchFrom = nalStart
+        }
+
+        return if (count > 0) ranges.copyOf(count) else null
+    }
+
+    private fun findNextThreeByteStartCode(buffer: ByteBuffer, from: Int, limit: Int): Int {
+        var i = from
+        val last = limit - 3
+        while (i <= last) {
+            if (buffer.get(i).toInt() == 0 &&
+                buffer.get(i + 1).toInt() == 0 &&
+                buffer.get(i + 2).toInt() == 1
+            ) {
+                return i
+            }
+            i++
+        }
+        return -1
+    }
+
+    private fun isAllZero(buffer: ByteBuffer): Boolean {
+        for (i in buffer.position() until buffer.limit()) {
+            if (buffer.get(i).toInt() != 0) return false
+        }
+        return true
     }
 
     internal fun startsWithAnnexBStartCode(buffer: ByteBuffer): Boolean {
@@ -156,7 +241,9 @@ internal object TolerantAnnexBToAvccConverter : AnnexBToAvccConverter {
  * container metadata) while preventing `Invalid Nal units` aborts on quirky hardware encoders.
  */
 @OptIn(UnstableApi::class)
-internal class TolerantMp4MuxerFactory : Muxer.Factory {
+internal class TolerantMp4MuxerFactory(
+    private val onWarning: ((String) -> Unit)? = null
+) : Muxer.Factory {
 
     @Throws(MuxerException::class)
     override fun create(path: String): Muxer {
@@ -169,7 +256,7 @@ internal class TolerantMp4MuxerFactory : Muxer.Factory {
             .setAnnexBToAvccConverter(TolerantAnnexBToAvccConverter)
             .setAttemptStreamableOutputEnabled(true)
             .build()
-        return TolerantMp4Muxer(mp4Muxer, fos)
+        return TolerantMp4Muxer(mp4Muxer, fos, onWarning)
     }
 
     override fun getSupportedSampleMimeTypes(trackType: @C.TrackType Int): ImmutableList<String> =
@@ -183,7 +270,8 @@ internal class TolerantMp4MuxerFactory : Muxer.Factory {
 
     private class TolerantMp4Muxer(
         private val mp4Muxer: Mp4Muxer,
-        private val fos: FileOutputStream
+        private val fos: FileOutputStream,
+        private val onWarning: ((String) -> Unit)?
     ) : Muxer {
 
         private val annexBTrackIds = HashSet<Int>(2)
@@ -213,11 +301,10 @@ internal class TolerantMp4MuxerFactory : Muxer.Factory {
             ) {
                 droppedMalformedCount++
                 if (droppedMalformedCount <= 5) {
-                    Log.w(
-                        TAG,
-                        "Dropping malformed non-key video sample #$droppedMalformedCount " +
-                            "(size=${byteBuffer.remaining()}, ptsUs=${bufferInfo.presentationTimeUs})"
-                    )
+                    val msg = "Dropping malformed non-key video sample #$droppedMalformedCount " +
+                        "(size=${byteBuffer.remaining()}, ptsUs=${bufferInfo.presentationTimeUs})"
+                    Log.w(TAG, msg)
+                    onWarning?.invoke(msg)
                 }
                 return
             }

@@ -713,6 +713,7 @@
         <item>低</item>
     </string-array>
     <string name="settings_remote_video_export_directory_title">远程视频导出目录</string>
+    <string name="settings_video_edit_logs_title">打开视频转换日志</string>
     <string name="video_edit_export_directory_label">导出到</string>
     <string name="video_edit_export_directory_change">更改</string>
     <string name="video_edit_export_directory_local_only">请选择本地目录</string>
@@ -884,6 +885,11 @@
     <string name="video_trim_mode_quick">快速裁剪</string>
     <string name="video_trim_mode_slow">慢速重编</string>
     <string name="video_trim_mode_quick_summary">无损关键帧秒剪：100% 保留原画质与 HDR/杜比色彩（起点自动对齐最近关键帧）</string>
+    <string name="video_trim_fast_unsupported_container">当前视频容器不支持快速无损裁剪，已自动切换为慢速重编</string>
+    <string name="video_trim_fast_unsupported_codec">当前视频或音频编码不被 MP4 无损封装支持，已自动切换为慢速重编</string>
+    <string name="video_trim_fast_unsupported_generic">当前视频不支持快速无损裁剪，已自动切换为慢速重编</string>
+    <string name="video_edit_estimated_size_with_source">预计大小：原 %1$s → 约 %2$s</string>
+    <string name="video_edit_estimated_size_only">预计大小：约 %1$s</string>
     <string name="video_rotate_left">向左旋转 90°</string>
     <string name="video_rotate_right">向右旋转 90°</string>
     <string name="video_rotate_left_short">左转 90°</string>

@@ -61,7 +61,8 @@ class VideoTransformEngine(private val context: Context) {
         inputPaths: List<Path>,
         outputFile: File,
         request: VideoEditRequest,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        diagnostics: VideoEditDiagnosticSession? = null
     ) {
         if (outputFile.exists()) {
             outputFile.delete()
@@ -74,28 +75,32 @@ class VideoTransformEngine(private val context: Context) {
                 endMs = request.endMs,
                 quickMode = request.quickMode,
                 quality = request.quality,
-                onProgress = onProgress
+                onProgress = onProgress,
+                diagnostics = diagnostics
             )
             is VideoEditRequest.RotateFlip -> executeRotateFlip(
                 inputPath = inputPaths.single(),
                 outputFile = outputFile,
                 spec = request.spec,
                 quality = request.quality,
-                onProgress = onProgress
+                onProgress = onProgress,
+                diagnostics = diagnostics
             )
             is VideoEditRequest.Crop -> executeCrop(
                 inputPath = inputPaths.single(),
                 outputFile = outputFile,
                 cropRect = request.cropRect,
                 quality = request.quality,
-                onProgress = onProgress
+                onProgress = onProgress,
+                diagnostics = diagnostics
             )
             is VideoEditRequest.Merge -> executeMerge(
                 inputPaths = inputPaths,
                 outputFile = outputFile,
                 quickMode = request.quickMode,
                 quality = request.quality,
-                onProgress = onProgress
+                onProgress = onProgress,
+                diagnostics = diagnostics
             )
         }
     }
@@ -132,13 +137,18 @@ class VideoTransformEngine(private val context: Context) {
         endMs: Long,
         quickMode: Boolean,
         quality: VideoQuality,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        diagnostics: VideoEditDiagnosticSession?
     ) {
         val meta = VideoMediaInspector.inspect(context, inputPath)
         val trimRange = resolveSafeTrimRangeMs(
             startMs = startMs,
             endMs = endMs,
             durationMs = meta.durationMs
+        )
+        diagnostics?.recordEvent(
+            "executeTrim(quickMode=$quickMode, range=${trimRange.startMs}..${trimRange.endMs}ms, " +
+                "clipToEnd=${trimRange.clipToEndOfSource}, quality=$quality)"
         )
 
         val mediaItemBuilder = MediaItem.Builder()
@@ -169,6 +179,7 @@ class VideoTransformEngine(private val context: Context) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Lossless trim failed, falling back to Transformer", e)
+                diagnostics?.recordFallback("trim_lossless", e)
                 outputFile.delete()
                 false
             }
@@ -192,7 +203,8 @@ class VideoTransformEngine(private val context: Context) {
                 start = { transformer ->
                     transformer.start(composition, outputFile.absolutePath)
                 },
-                onProgress = onProgress
+                onProgress = onProgress,
+                diagnostics = diagnostics
             )
             return
         }
@@ -213,6 +225,9 @@ class VideoTransformEngine(private val context: Context) {
         // display aspect ratio even for non-1:1 SAR, mismatched rotation metadata, or missing
         // retriever dimensions.
         val shortSide = if (hasValidSize) minOf(evenW, evenH) else 720
+        diagnostics?.recordEvent(
+            "slowTrim re-encode(shortSide=$shortSide, targetBitrate=${targetBitrate}bps, hasAudio=${meta.hasAudio})"
+        )
         val presentation = Presentation.createForShortSide(shortSide)
             .copyWithUnsetSideRoundedTo(2)
         val edited = EditedMediaItem.Builder(mediaItem)
@@ -233,7 +248,8 @@ class VideoTransformEngine(private val context: Context) {
             start = { transformer ->
                 transformer.start(composition, outputFile.absolutePath)
             },
-            onProgress = onProgress
+            onProgress = onProgress,
+            diagnostics = diagnostics
         )
     }
 
@@ -243,9 +259,14 @@ class VideoTransformEngine(private val context: Context) {
         outputFile: File,
         spec: VideoRotateFlipSpec,
         quality: VideoQuality,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        diagnostics: VideoEditDiagnosticSession?
     ) {
         val meta = VideoMediaInspector.inspect(context, inputPath)
+        diagnostics?.recordEvent(
+            "executeRotateFlip(pureRotation=${spec.isPureRotation}, rot=${spec.normalizedRotationDegrees}, " +
+                "flipH=${spec.flipHorizontal}, flipV=${spec.flipVertical}, quality=$quality)"
+        )
 
         // Fast lossless path when only rotating by multiples of 90° without flipping.
         if (spec.isPureRotation) {
@@ -259,7 +280,8 @@ class VideoTransformEngine(private val context: Context) {
                 true
             } catch (e: InterruptedIOException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                diagnostics?.recordFallback("rotate_lossless_mp4", e)
                 outputFile.delete()
                 // Fallback to platform MediaMuxer for non-Media3-remuxable inputs
                 val newOrientation = (meta.rotationDegrees + spec.normalizedRotationDegrees) % 360
@@ -274,7 +296,8 @@ class VideoTransformEngine(private val context: Context) {
                     true
                 } catch (ie: InterruptedIOException) {
                     throw ie
-                } catch (_: Exception) {
+                } catch (e2: Exception) {
+                    diagnostics?.recordFallback("rotate_lossless_media_muxer", e2)
                     outputFile.delete()
                     false
                 }
@@ -298,6 +321,9 @@ class VideoTransformEngine(private val context: Context) {
             height = outH,
             frameRate = meta.frameRate,
             sourceBitrateBps = meta.bitrateBps
+        )
+        diagnostics?.recordEvent(
+            "rotateFlip re-encode(out=${outW}x${outH}, targetBitrate=${targetBitrate}bps, hasAudio=${meta.hasAudio})"
         )
 
         val transformEffect = ScaleAndRotateTransformation.Builder()
@@ -327,7 +353,8 @@ class VideoTransformEngine(private val context: Context) {
             start = { transformer ->
                 transformer.start(composition, outputFile.absolutePath)
             },
-            onProgress = onProgress
+            onProgress = onProgress,
+            diagnostics = diagnostics
         )
     }
 
@@ -337,7 +364,8 @@ class VideoTransformEngine(private val context: Context) {
         outputFile: File,
         cropRect: VideoCropRect,
         quality: VideoQuality,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        diagnostics: VideoEditDiagnosticSession?
     ) {
         val meta = VideoMediaInspector.inspect(context, inputPath)
         val baseW = meta.displayWidth.takeIf { it > 0 } ?: 1280
@@ -348,6 +376,9 @@ class VideoTransformEngine(private val context: Context) {
             height = outH,
             frameRate = meta.frameRate,
             sourceBitrateBps = meta.bitrateBps
+        )
+        diagnostics?.recordEvent(
+            "executeCrop(out=${outW}x${outH}, targetBitrate=${targetBitrate}bps, hasAudio=${meta.hasAudio})"
         )
 
         val ndc = cropRect.toMedia3Ndc()
@@ -374,7 +405,8 @@ class VideoTransformEngine(private val context: Context) {
             start = { transformer ->
                 transformer.start(composition, outputFile.absolutePath)
             },
-            onProgress = onProgress
+            onProgress = onProgress,
+            diagnostics = diagnostics
         )
     }
 
@@ -384,9 +416,11 @@ class VideoTransformEngine(private val context: Context) {
         outputFile: File,
         quickMode: Boolean,
         quality: VideoQuality,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        diagnostics: VideoEditDiagnosticSession?
     ) {
         require(inputPaths.size >= 2) { "Merge requires at least 2 videos" }
+        diagnostics?.recordEvent("executeMerge(clips=${inputPaths.size}, quickMode=$quickMode, quality=$quality)")
 
         if (quickMode) {
             val remuxed = try {
@@ -400,6 +434,7 @@ class VideoTransformEngine(private val context: Context) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Lossless merge failed, falling back to Transformer", e)
+                diagnostics?.recordFallback("merge_lossless", e)
                 outputFile.delete()
                 false
             }
@@ -422,6 +457,11 @@ class VideoTransformEngine(private val context: Context) {
             frameRate = maxFps,
             sourceBitrateBps = avgBitrate
         )
+        val hasAnyAudio = metas.any { it.hasAudio }
+        diagnostics?.recordEvent(
+            "slowMerge re-encode(target=${targetW}x${targetH}, maxFps=$maxFps, " +
+                "targetBitrate=${targetBitrate}bps, hasAnyAudio=$hasAnyAudio)"
+        )
 
         val sharedPresentation = Presentation.createForWidthAndHeight(
             targetW,
@@ -433,7 +473,6 @@ class VideoTransformEngine(private val context: Context) {
                 .setEffects(Effects(emptyList(), listOf<Effect>(sharedPresentation)))
                 .build()
         }
-        val hasAnyAudio = metas.any { it.hasAudio }
         val sequence = buildSequence(editedItems, hasAnyAudio)
         val composition = Composition.Builder(sequence)
             .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
@@ -450,7 +489,8 @@ class VideoTransformEngine(private val context: Context) {
             start = { transformer ->
                 transformer.start(composition, outputFile.absolutePath)
             },
-            onProgress = onProgress
+            onProgress = onProgress,
+            diagnostics = diagnostics
         )
     }
 
@@ -478,7 +518,8 @@ class VideoTransformEngine(private val context: Context) {
         outputFile: File,
         configureBuilder: Transformer.Builder.() -> Unit,
         start: (Transformer) -> Unit,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        diagnostics: VideoEditDiagnosticSession? = null
     ) {
         val thread = HandlerThread("VFilesVideoTransform")
         thread.start()
@@ -491,9 +532,12 @@ class VideoTransformEngine(private val context: Context) {
         try {
             handler.post {
                 try {
+                    val muxerFactory = TolerantMp4MuxerFactory(
+                        onWarning = { msg -> diagnostics?.recordEvent("MUXER_WARN: $msg") }
+                    )
                     val builder = Transformer.Builder(context)
                         .setLooper(thread.looper)
-                        .setMuxerFactory(TolerantMp4MuxerFactory())
+                        .setMuxerFactory(muxerFactory)
                         .setMaxDelayBetweenMuxerSamplesMs(MAX_DELAY_BETWEEN_MUXER_SAMPLES_MS)
                         .addListener(object : Transformer.Listener {
                             override fun onCompleted(

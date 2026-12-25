@@ -27,7 +27,9 @@ import me.zhanghai.android.files.provider.common.newOutputStream
 import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.util.showToast
+import me.zhanghai.android.files.videoedit.VideoEditDiagnosticSession
 import me.zhanghai.android.files.videoedit.VideoEditGeometry
+import me.zhanghai.android.files.videoedit.VideoEditLogStore
 import me.zhanghai.android.files.videoedit.VideoEditRequest
 import me.zhanghai.android.files.videoedit.VideoTransformEngine
 import java.io.File
@@ -101,6 +103,12 @@ class VideoEditFileJob(
             FileJobTempCleanup.registerTempFile(directTempTarget)
         }
 
+        val diagnostics = VideoEditDiagnosticSession(
+            request = request,
+            sourcePaths = sourcePaths,
+            outputName = displayOutputName,
+            targetParent = targetParent
+        )
         try {
             ActiveVideoEditRegistry.register(id, sourcePaths, editKind)
             postProgress(displayOutputName, 0, indeterminate = true)
@@ -123,7 +131,8 @@ class VideoEditFileJob(
                         lastNotifyTime = now
                         postProgress(displayOutputName, progress, indeterminate = false)
                     }
-                }
+                },
+                diagnostics = diagnostics
             )
 
             throwIfInterrupted()
@@ -166,21 +175,36 @@ class VideoEditFileJob(
             }
             val sizeText = finalSizeBytes.asFileSize().formatHumanReadable(service)
             val summary = getString(R.string.video_edit_summary_success, finalOutputName, sizeText)
+            if (diagnostics.hasFallback) {
+                diagnostics.recordEvent("Completed after fallback: output=$finalOutputName (${finalSizeBytes}B)")
+                VideoEditLogStore.writeLog(
+                    context = service,
+                    session = diagnostics,
+                    outcome = "fallback_ok"
+                )
+            }
             postResultNotification(
                 title = getString(R.string.video_edit_result_success_title),
                 text = summary,
-                parent = targetParent,
+                targetDir = targetParent,
                 isError = false
             )
         } catch (e: InterruptedIOException) {
             throw e
         } catch (e: Exception) {
             e.printStackTrace()
+            VideoEditLogStore.writeLog(
+                context = service,
+                session = diagnostics,
+                outcome = "failed",
+                error = e
+            )
+            val logDirPath = Paths.get(VideoEditLogStore.ensureLogDirectory(service).absolutePath)
             val reason = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
             postResultNotification(
                 title = getString(R.string.video_edit_summary_failed),
                 text = getString(R.string.video_edit_result_failed_format, displayOutputName, reason),
-                parent = targetParent,
+                targetDir = logDirPath,
                 isError = true
             )
             showToastOnMain(getString(R.string.video_edit_summary_failed))
@@ -374,24 +398,22 @@ class VideoEditFileJob(
     private fun postResultNotification(
         title: String,
         text: String,
-        parent: Path,
+        targetDir: Path,
         isError: Boolean
     ) {
         val notificationId = NotificationIds.nextVideoEditResultId()
+        val intent = FileListActivity.createViewIntent(targetDir)
+        val pendingIntent = PendingIntent.getActivity(
+            service,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val builder = videoEditResultNotificationTemplate.createBuilder(service)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-        if (!isError) {
-            val intent = FileListActivity.createViewIntent(parent)
-            val pendingIntent = PendingIntent.getActivity(
-                service,
-                notificationId,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.setContentIntent(pendingIntent)
-        }
+            .setContentIntent(pendingIntent)
         notificationManager.notify(notificationId, builder.build())
     }
 

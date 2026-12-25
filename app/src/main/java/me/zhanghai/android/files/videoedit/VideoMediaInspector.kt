@@ -12,6 +12,8 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
+import java8.nio.file.Files
 import java8.nio.file.Path
 import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.provider.linux.isLinuxPath
@@ -27,7 +29,8 @@ data class VideoMetadata(
     val bitrateBps: Int,
     val frameRate: Float,
     val hasAudio: Boolean,
-    val pixelWidthHeightRatio: Float = 1f
+    val pixelWidthHeightRatio: Float = 1f,
+    val fileSizeBytes: Long = 0L
 ) {
     private val sarAdjustedWidth: Int
         get() {
@@ -55,7 +58,8 @@ object VideoMediaInspector {
         } finally {
             runCatching { retriever.release() }
         }
-        return enrichWithExtractor(base) { extractor ->
+        val sizeBytes = queryUriFileSize(context, uri)
+        return enrichWithExtractor(base.copy(fileSizeBytes = sizeBytes)) { extractor ->
             extractor.setDataSource(context, uri, null)
         }
     }
@@ -64,7 +68,10 @@ object VideoMediaInspector {
         if (path.isLinuxPath) {
             return inspect(path.toFile())
         }
-        return inspect(context, path.fileProviderUri)
+        val meta = inspect(context, path.fileProviderUri)
+        if (meta.fileSizeBytes > 0L) return meta
+        val pathSize = runCatching { Files.size(path) }.getOrDefault(0L).coerceAtLeast(0L)
+        return if (pathSize > 0L) meta.copy(fileSizeBytes = pathSize) else meta
     }
 
     fun inspect(file: File): VideoMetadata {
@@ -76,7 +83,9 @@ object VideoMediaInspector {
             runCatching { retriever.release() }
         }
 
-        var meta = enrichWithExtractor(base) { extractor ->
+        var meta = enrichWithExtractor(
+            base.copy(fileSizeBytes = file.length().coerceAtLeast(0L))
+        ) { extractor ->
             extractor.setDataSource(file.absolutePath)
         }
         if (abs(meta.pixelWidthHeightRatio - 1f) <= Mp4VideoAspectInfo.SAR_EPSILON) {
@@ -229,6 +238,34 @@ object VideoMediaInspector {
             frameRate = if (captureFps > 0f) captureFps else 30f,
             hasAudio = hasAudio
         )
+    }
+
+    private fun queryUriFileSize(context: Context, uri: Uri): Long {
+        if (uri.scheme == "file") {
+            return uri.path?.let { File(it).length().coerceAtLeast(0L) } ?: 0L
+        }
+        val queried = runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val col = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (col >= 0 && cursor.moveToFirst() && !cursor.isNull(col)) {
+                    cursor.getLong(col).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+            } ?: 0L
+        }.getOrDefault(0L)
+        if (queried > 0L) return queried
+        return runCatching {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                afd.length.coerceAtLeast(0L)
+            } ?: 0L
+        }.getOrDefault(0L)
     }
 
     private fun extractFrameRate(format: MediaFormat): Float {

@@ -146,6 +146,7 @@ fun VideoEditorScreen(
     var trimStartMs by remember { mutableLongStateOf(0L) }
     var trimEndMs by remember { mutableLongStateOf(0L) }
     var quickTrim by remember { mutableStateOf(true) }
+    var fastTrimCheck by remember { mutableStateOf<FastTrimCheckResult?>(null) }
     var isScrubbingTrim by remember { mutableStateOf(false) }
     var lastMovedTrimEnd by remember { mutableStateOf(false) }
     var lastScrubSeekRealtimeMs by remember { mutableLongStateOf(0L) }
@@ -197,14 +198,22 @@ fun VideoEditorScreen(
         onDispose { player.removeListener(listener) }
     }
 
-    LaunchedEffect(uri) {
+    LaunchedEffect(sourcePath) {
+        fastTrimCheck = null
         val meta = withContext(Dispatchers.IO) {
-            runCatching { VideoMediaInspector.inspect(context, uri) }.getOrNull()
+            runCatching { VideoMediaInspector.inspect(context, sourcePath) }.getOrNull()
         }
         metadata = meta
         if (meta != null && meta.durationMs > 0L) {
             trimStartMs = 0L
             trimEndMs = meta.durationMs
+        }
+        val trimSupport = withContext(Dispatchers.IO) {
+            Mp4LosslessRemuxer.checkFastTrimSupport(context, sourcePath)
+        }
+        fastTrimCheck = trimSupport
+        if (!trimSupport.supported) {
+            quickTrim = false
         }
         val thumbs = withContext(Dispatchers.IO) {
             VideoMediaInspector.extractFilmstripThumbnails(context, uri, count = 8)
@@ -227,6 +236,27 @@ fun VideoEditorScreen(
     }
 
     val durationMs = metadata?.durationMs ?: player.duration.coerceAtLeast(0L)
+    val canUseQuickTrim = fastTrimCheck?.supported != false
+    val effectiveQuickTrim = quickTrim && canUseQuickTrim
+    val estimatedSize = when (selectedTab) {
+        VideoEditTab.TRIM -> VideoOutputSizeEstimator.estimateTrim(
+            metadata = metadata,
+            startMs = trimStartMs,
+            endMs = trimEndMs,
+            quickMode = effectiveQuickTrim,
+            quality = quality
+        )
+        VideoEditTab.ROTATE_FLIP -> VideoOutputSizeEstimator.estimateRotateFlip(
+            metadata = metadata,
+            spec = rotateFlip,
+            quality = quality
+        )
+        VideoEditTab.CROP -> VideoOutputSizeEstimator.estimateCrop(
+            metadata = metadata,
+            cropRect = cropRect,
+            quality = quality
+        )
+    }
     val canExport = when (selectedTab) {
         VideoEditTab.TRIM -> durationMs > 0L && (trimEndMs - trimStartMs) >= 100L
         VideoEditTab.ROTATE_FLIP -> !rotateFlip.isIdentity
@@ -260,7 +290,7 @@ fun VideoEditorScreen(
                                     source = sourcePath,
                                     startMs = trimStartMs,
                                     endMs = trimEndMs,
-                                    quickMode = quickTrim,
+                                    quickMode = effectiveQuickTrim,
                                     quality = quality,
                                     outputDirectory = exportDir
                                 )
@@ -365,7 +395,9 @@ fun VideoEditorScreen(
                             startMs = trimStartMs,
                             endMs = trimEndMs,
                             filmstrip = filmstrip,
-                            quickMode = quickTrim,
+                            quickMode = effectiveQuickTrim,
+                            canUseQuickMode = canUseQuickTrim,
+                            fastTrimCheck = fastTrimCheck,
                             quality = quality,
                             onRangeChange = { newStart, newEnd, movedEnd ->
                                 isScrubbingTrim = true
@@ -435,6 +467,7 @@ fun VideoEditorScreen(
                             onQualityChange = { quality = it }
                         )
                     }
+                    VideoEstimatedSizeRow(estimate = estimatedSize)
                 }
             }
         }
@@ -556,6 +589,8 @@ private fun TrimControlPanel(
     endMs: Long,
     filmstrip: List<Bitmap>,
     quickMode: Boolean,
+    canUseQuickMode: Boolean,
+    fastTrimCheck: FastTrimCheckResult?,
     quality: VideoQuality,
     onRangeChange: (Long, Long, Boolean) -> Unit,
     onRangeChangeFinished: () -> Unit,
@@ -719,7 +754,8 @@ private fun TrimControlPanel(
     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
         SegmentedButton(
             selected = quickMode,
-            onClick = { onQuickModeChange(true) },
+            onClick = { if (canUseQuickMode) onQuickModeChange(true) },
+            enabled = canUseQuickMode,
             shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
             label = { Text(stringResource(R.string.video_trim_mode_quick)) }
         )
@@ -738,6 +774,26 @@ private fun TrimControlPanel(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     } else {
+        val unsupportedHint = if (fastTrimCheck != null && !fastTrimCheck.supported) {
+            when (fastTrimCheck.reason) {
+                FastTrimIncompatibleReason.UNSUPPORTED_CONTAINER ->
+                    stringResource(R.string.video_trim_fast_unsupported_container)
+                FastTrimIncompatibleReason.UNSUPPORTED_VIDEO_CODEC,
+                FastTrimIncompatibleReason.UNSUPPORTED_AUDIO_CODEC ->
+                    stringResource(R.string.video_trim_fast_unsupported_codec)
+                else ->
+                    stringResource(R.string.video_trim_fast_unsupported_generic)
+            }
+        } else {
+            null
+        }
+        if (unsupportedHint != null) {
+            Text(
+                text = unsupportedHint,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         VideoQualitySelectorRow(
             quality = quality,
             onQualityChange = onQualityChange

@@ -6,6 +6,7 @@
 package me.zhanghai.android.files.videoedit
 
 import android.graphics.Bitmap
+import android.text.format.Formatter
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -89,7 +90,7 @@ fun VideoMergeScreen(
         withContext(Dispatchers.IO) {
             for (path in initialPaths) {
                 val uri = path.fileProviderUri
-                val meta = runCatching { VideoMediaInspector.inspect(context, uri) }.getOrNull()
+                val meta = runCatching { VideoMediaInspector.inspect(context, path) }.getOrNull()
                 val thumb = runCatching { VideoMediaInspector.extractThumbnail(context, uri) }.getOrNull()
                 clipInfos[path] = MergeClipInfo(meta, thumb)
             }
@@ -113,6 +114,16 @@ fun VideoMergeScreen(
     val totalDurationMs = clips.sumOf { clipInfos[it]?.metadata?.durationMs ?: 0L }
     val canUseQuickMerge = fastMergeCheck?.supported == true
     val effectiveQuickMode = quickMode && canUseQuickMerge
+    val clipMetas = clips.mapNotNull { clipInfos[it]?.metadata }
+    val estimatedSize = if (clipMetas.size == clips.size && clips.size >= 2 && fastMergeCheck != null) {
+        VideoOutputSizeEstimator.estimateMerge(
+            metas = clipMetas,
+            quickMode = effectiveQuickMode,
+            quality = quality
+        )
+    } else {
+        null
+    }
 
     Scaffold(
         topBar = {
@@ -209,6 +220,8 @@ fun VideoMergeScreen(
                             onQualityChange = { quality = it }
                         )
                     }
+
+                    VideoEstimatedSizeRow(estimate = estimatedSize)
 
                     if (hasRemoteSource) {
                         RemoteExportDirectoryBar(
@@ -381,6 +394,30 @@ private fun MergeClipRow(
                 .padding(start = 24.dp)
         )
     }
+}
+
+@Composable
+internal fun VideoEstimatedSizeRow(
+    estimate: VideoSizeEstimate?,
+    modifier: Modifier = Modifier
+) {
+    if (estimate == null || estimate.estimatedBytes <= 0L) return
+    val context = LocalContext.current
+    val estimatedText = Formatter.formatShortFileSize(context, estimate.estimatedBytes)
+    val label = if (estimate.sourceBytes > 0L) {
+        val sourceText = Formatter.formatShortFileSize(context, estimate.sourceBytes)
+        stringResource(R.string.video_edit_estimated_size_with_source, sourceText, estimatedText)
+    } else {
+        stringResource(R.string.video_edit_estimated_size_only, estimatedText)
+    }
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.fillMaxWidth()
+    )
 }
 
 @Composable

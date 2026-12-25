@@ -5,6 +5,8 @@
 
 package me.zhanghai.android.files.videoedit
 
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -14,6 +16,19 @@ import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 class Mp4LosslessRemuxerTest {
+
+    @Test
+    fun checkFastTrimSupportRejectsNonMp4MkvContainer() {
+        val avi = File.createTempFile("vfiles_fake_", ".avi")
+        try {
+            avi.writeBytes("RIFF\u0020\u0000\u0000\u0000AVI LIST\u0000\u0000\u0000\u0000hdrl".toByteArray())
+            val result = Mp4LosslessRemuxer.checkFastTrimSupport(avi)
+            assertFalse(result.supported)
+            assertEquals(FastTrimIncompatibleReason.UNSUPPORTED_CONTAINER, result.reason)
+        } finally {
+            avi.delete()
+        }
+    }
 
     @Test
     fun trimLosslessRejectsEmptyFile() {

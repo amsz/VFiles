@@ -27,6 +27,7 @@ import androidx.media3.extractor.ExtractorOutput
 import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.extractor.mp4.Mp4Extractor
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.muxer.BufferInfo
@@ -41,6 +42,19 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.nio.ByteBuffer
+
+enum class FastTrimIncompatibleReason {
+    UNSUPPORTED_CONTAINER,
+    UNSUPPORTED_VIDEO_CODEC,
+    UNSUPPORTED_AUDIO_CODEC,
+    NON_RIGID_MATRIX,
+    INSPECT_FAILED
+}
+
+data class FastTrimCheckResult(
+    val supported: Boolean,
+    val reason: FastTrimIncompatibleReason? = null
+)
 
 enum class FastMergeIncompatibleReason {
     TOO_FEW_CLIPS,
@@ -109,6 +123,56 @@ object Mp4LosslessRemuxer {
                 }
             }
         )
+    }
+
+    fun checkFastTrimSupport(context: Context, path: Path): FastTrimCheckResult {
+        val header = try {
+            readHeader(inputFromPath(path))
+        } catch (_: NotMp4Exception) {
+            return FastTrimCheckResult(false, FastTrimIncompatibleReason.UNSUPPORTED_CONTAINER)
+        } catch (_: Exception) {
+            try {
+                val uri = path.fileProviderUri
+                readHeader(
+                    RemuxInput(
+                        uri = uri,
+                        knownLength = C.LENGTH_UNSET.toLong(),
+                        openDataSource = { ContentDataSource(context) },
+                        releaseDataSource = { runCatching { it.close() } }
+                    )
+                )
+            } catch (_: NotMp4Exception) {
+                return FastTrimCheckResult(false, FastTrimIncompatibleReason.UNSUPPORTED_CONTAINER)
+            } catch (_: Exception) {
+                return FastTrimCheckResult(false, FastTrimIncompatibleReason.INSPECT_FAILED)
+            }
+        }
+        return checkHeaderFastTrimSupported(header)
+    }
+
+    fun checkFastTrimSupport(file: File): FastTrimCheckResult {
+        val header = try {
+            readHeader(inputFromFile(file))
+        } catch (_: NotMp4Exception) {
+            return FastTrimCheckResult(false, FastTrimIncompatibleReason.UNSUPPORTED_CONTAINER)
+        } catch (_: Exception) {
+            return FastTrimCheckResult(false, FastTrimIncompatibleReason.INSPECT_FAILED)
+        }
+        return checkHeaderFastTrimSupported(header)
+    }
+
+    private fun checkHeaderFastTrimSupported(header: Mp4TrackHeaderInfo): FastTrimCheckResult {
+        if (header.videoFormat.sampleMimeType !in Mp4Muxer.SUPPORTED_VIDEO_SAMPLE_MIME_TYPES) {
+            return FastTrimCheckResult(false, FastTrimIncompatibleReason.UNSUPPORTED_VIDEO_CODEC)
+        }
+        if (header.aspectInfo?.hasNonRigidMatrix == true) {
+            return FastTrimCheckResult(false, FastTrimIncompatibleReason.NON_RIGID_MATRIX)
+        }
+        val audio = header.audioFormat
+        if (audio != null && audio.sampleMimeType !in Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES) {
+            return FastTrimCheckResult(false, FastTrimIncompatibleReason.UNSUPPORTED_AUDIO_CODEC)
+        }
+        return FastTrimCheckResult(true, null)
     }
 
     fun checkFastMergeSupport(context: Context, paths: List<Path>): FastMergeCheckResult {
@@ -284,6 +348,7 @@ object Mp4LosslessRemuxer {
         try {
             fos = FileOutputStream(outputFile)
             val localMuxer = Mp4Muxer.Builder(SeekableMuxerOutput.of(fos))
+                .setAnnexBToAvccConverter(TolerantAnnexBToAvccConverter)
                 .setSampleCopyingEnabled(true)
                 .setLastSampleDurationBehavior(
                     Mp4Muxer.LAST_SAMPLE_DURATION_BEHAVIOR_SET_FROM_END_OF_STREAM_BUFFER_OR_DUPLICATE_PREVIOUS
@@ -375,7 +440,7 @@ object Mp4LosslessRemuxer {
         initialLastAudioPtsUs: Long,
         onVideoPtsWritten: (Long) -> Unit
     ): AppendClipResult {
-        val extractor = Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED, 0)
+        var releaseExtractor: Extractor? = null
         val dataSource = input.openDataSource()
         try {
             val uri = input.uri
@@ -383,10 +448,8 @@ object Mp4LosslessRemuxer {
             val fileLength = if (input.knownLength > 0L) input.knownLength else openedLength
             if (fileLength == 0L) throw IOException("Empty clip file")
             var extractorInput = DefaultExtractorInput(dataSource, 0L, fileLength)
-            if (!extractor.sniff(extractorInput)) {
-                throw NotMp4Exception("Clip is not an MP4/MOV container")
-            }
-            extractorInput.resetPeekPosition()
+            val (extractor, _) = sniffSupportedExtractor(extractorInput)
+            releaseExtractor = extractor
 
             val tracks = linkedMapOf<Int, RemuxTrack>()
             var seekMap: SeekMap? = null
@@ -548,7 +611,7 @@ object Mp4LosslessRemuxer {
                 lastAudioPtsUs = lastGlobalAudioPtsUs
             )
         } finally {
-            runCatching { extractor.release() }
+            runCatching { releaseExtractor?.release() }
             input.releaseDataSource(dataSource)
         }
     }
@@ -562,7 +625,7 @@ object Mp4LosslessRemuxer {
         deltaRotationClockwise: Int,
         onProgress: (Int) -> Unit
     ) {
-        val extractor = Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED, 0)
+        var releaseExtractor: Extractor? = null
         val dataSource = input.openDataSource()
         var muxer: Mp4Muxer? = null
         var fos: FileOutputStream? = null
@@ -573,16 +636,15 @@ object Mp4LosslessRemuxer {
             val fileLength = if (input.knownLength > 0L) input.knownLength else openedLength
             if (fileLength == 0L) throw IOException("Empty input file")
             var extractorInput = DefaultExtractorInput(dataSource, 0L, fileLength)
-            if (!extractor.sniff(extractorInput)) {
-                throw NotMp4Exception("Input is not an MP4/MOV container")
-            }
-            extractorInput.resetPeekPosition()
+            val (extractor, isMp4Container) = sniffSupportedExtractor(extractorInput)
+            releaseExtractor = extractor
 
             val tracks = linkedMapOf<Int, RemuxTrack>()
             var seekMap: SeekMap? = null
             var tracksEnded = false
 
             var muxerReady = false
+            var requireAnchorAtOrAfterStart = false
             var videoAnchorUs = C.TIME_UNSET
             var effectiveEndUs = endUs
             var totalDurationUs = 0L
@@ -638,6 +700,7 @@ object Mp4LosslessRemuxer {
                     val isKey = (flags and C.BUFFER_FLAG_KEY_FRAME) != 0
                     if (videoAnchorUs == C.TIME_UNSET) {
                         if (!isKey) return
+                        if (requireAnchorAtOrAfterStart && timeUs < startUs) return
                         videoAnchorUs = timeUs
                         if (endUs != Long.MAX_VALUE) {
                             effectiveEndUs = maxOf(endUs, videoAnchorUs + 100_000L)
@@ -728,7 +791,11 @@ object Mp4LosslessRemuxer {
                 throw IOException("Unsupported video MIME for lossless MP4 remux: $videoMime")
             }
 
-            val aspectInfo = Mp4AspectRatioPatcher.inspect(dataSource, uri, fileLength)
+            val aspectInfo = if (isMp4Container) {
+                Mp4AspectRatioPatcher.inspect(dataSource, uri, fileLength)
+            } else {
+                null
+            }
             if (aspectInfo?.hasNonRigidMatrix == true) {
                 throw IOException("Non-rigid tkhd transform matrix requires re-encode")
             }
@@ -739,13 +806,20 @@ object Mp4LosslessRemuxer {
                 formatPixelWidthHeightRatio = videoFormat.pixelWidthHeightRatio
             )
 
+            val anyAudioTrack = tracks.values.firstOrNull { it.trackType == C.TRACK_TYPE_AUDIO }
             val audioTrack = tracks.values.firstOrNull {
                 it.trackType == C.TRACK_TYPE_AUDIO &&
                     it.format?.sampleMimeType in Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES
             }
+            if (anyAudioTrack != null && audioTrack == null) {
+                throw IOException(
+                    "Unsupported audio MIME for lossless MP4 remux: ${anyAudioTrack.format?.sampleMimeType}"
+                )
+            }
 
             fos = FileOutputStream(outputFile)
             val localMuxer = Mp4Muxer.Builder(SeekableMuxerOutput.of(fos))
+                .setAnnexBToAvccConverter(TolerantAnnexBToAvccConverter)
                 .setSampleCopyingEnabled(true)
                 .setLastSampleDurationBehavior(
                     Mp4Muxer.LAST_SAMPLE_DURATION_BEHAVIOR_SET_FROM_END_OF_STREAM_BUFFER_OR_DUPLICATE_PREVIOUS
@@ -764,7 +838,8 @@ object Mp4LosslessRemuxer {
             localMuxer.addMetadataEntry(Mp4OrientationData(finalOrientation))
             copyContainerMetadata(videoFormat, localMuxer)
 
-            val map = checkNotNull(seekMap) { "Missing MP4 SeekMap" }
+            val map = checkNotNull(seekMap) { "Missing container SeekMap" }
+            requireAnchorAtOrAfterStart = startUs > 0L && !map.isSeekable
             val targetSeek = if (startUs > 0L && map.isSeekable) {
                 map.getSeekPoints(startUs).first
             } else {
@@ -810,24 +885,45 @@ object Mp4LosslessRemuxer {
             if (e is IOException) throw e
             throw IOException(e.message ?: "Lossless MP4 remux failed", e)
         } finally {
-            runCatching { extractor.release() }
+            runCatching { releaseExtractor?.release() }
             input.releaseDataSource(dataSource)
         }
     }
 
     @Throws(IOException::class)
+    private fun sniffSupportedExtractor(
+        extractorInput: DefaultExtractorInput
+    ): Pair<Extractor, Boolean> {
+        val mp4 = Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED, 0)
+        if (mp4.sniff(extractorInput)) {
+            extractorInput.resetPeekPosition()
+            return mp4 to true
+        }
+        extractorInput.resetPeekPosition()
+        mp4.release()
+
+        val mkv = MatroskaExtractor(SubtitleParser.Factory.UNSUPPORTED, 0)
+        if (mkv.sniff(extractorInput)) {
+            extractorInput.resetPeekPosition()
+            return mkv to false
+        }
+        extractorInput.resetPeekPosition()
+        mkv.release()
+
+        throw NotMp4Exception("Input is not a supported MP4/MOV/MKV/WebM container")
+    }
+
+    @Throws(IOException::class)
     private fun readHeader(input: RemuxInput): Mp4TrackHeaderInfo {
-        val extractor = Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED, 0)
+        var releaseExtractor: Extractor? = null
         val dataSource = input.openDataSource()
         val uri = input.uri
         try {
             val openedLength = dataSource.open(DataSpec(uri))
             val length = if (input.knownLength > 0L) input.knownLength else openedLength
             var extractorInput = DefaultExtractorInput(dataSource, 0L, length)
-            if (!extractor.sniff(extractorInput)) {
-                throw NotMp4Exception("Not an MP4/MOV container")
-            }
-            extractorInput.resetPeekPosition()
+            val (extractor, isMp4Container) = sniffSupportedExtractor(extractorInput)
+            releaseExtractor = extractor
 
             val tracks = linkedMapOf<Int, RemuxTrack>()
             var seekMap: SeekMap? = null
@@ -867,10 +963,14 @@ object Mp4LosslessRemuxer {
             val audioFormat = tracks.values.firstOrNull { it.trackType == C.TRACK_TYPE_AUDIO }?.format
             val durationUs = checkNotNull(seekMap).durationUs
                 .takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
-            val aspectInfo = Mp4AspectRatioPatcher.inspect(dataSource, uri, length)
+            val aspectInfo = if (isMp4Container) {
+                Mp4AspectRatioPatcher.inspect(dataSource, uri, length)
+            } else {
+                null
+            }
             return Mp4TrackHeaderInfo(videoFormat, audioFormat, durationUs, aspectInfo)
         } finally {
-            runCatching { extractor.release() }
+            runCatching { releaseExtractor?.release() }
             input.releaseDataSource(dataSource)
         }
     }

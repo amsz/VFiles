@@ -917,6 +917,7 @@
         <item>Low</item>
     </string-array>
     <string name="settings_remote_video_export_directory_title">Remote video export directory</string>
+    <string name="settings_video_edit_logs_title">Open video transform logs</string>
     <string name="video_edit_export_directory_label">Export to</string>
     <string name="video_edit_export_directory_change">Change</string>
     <string name="video_edit_export_directory_local_only">Please select a local directory</string>
@@ -1057,6 +1058,11 @@
     <string name="video_trim_mode_quick">Quick trim</string>
     <string name="video_trim_mode_slow">Slow trim</string>
     <string name="video_trim_mode_quick_summary">Lossless keyframe trim preserving original quality and HDR/Dolby colors (start aligns to nearest keyframe)</string>
+    <string name="video_trim_fast_unsupported_container">Quick trim is unavailable for this container format; switched to slow re-encode</string>
+    <string name="video_trim_fast_unsupported_codec">Quick trim is unavailable because the video or audio codec is not supported by MP4; switched to slow re-encode</string>
+    <string name="video_trim_fast_unsupported_generic">Quick trim is unavailable for this video; switched to slow re-encode</string>
+    <string name="video_edit_estimated_size_with_source">Estimated size: %1$s → ~%2$s</string>
+    <string name="video_edit_estimated_size_only">Estimated size: ~%1$s</string>
     <string name="video_rotate_left">Rotate 90° left</string>
     <string name="video_rotate_right">Rotate 90° right</string>
     <string name="video_rotate_left_short">Rotate left</string>
