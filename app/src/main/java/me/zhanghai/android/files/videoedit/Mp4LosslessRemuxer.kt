@@ -7,6 +7,7 @@ package me.zhanghai.android.files.videoedit
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.DataReader
@@ -169,7 +170,9 @@ object Mp4LosslessRemuxer {
             return FastTrimCheckResult(false, FastTrimIncompatibleReason.NON_RIGID_MATRIX)
         }
         val audio = header.audioFormat
-        if (audio != null && audio.sampleMimeType !in Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES) {
+        if (audio != null && audio.sampleMimeType != null &&
+            audio.sampleMimeType !in Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES
+        ) {
             return FastTrimCheckResult(false, FastTrimIncompatibleReason.UNSUPPORTED_AUDIO_CODEC)
         }
         return FastTrimCheckResult(true, null)
@@ -231,7 +234,8 @@ object Mp4LosslessRemuxer {
         outputFile: File,
         startMs: Long,
         endMs: Long,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        onWarning: ((String) -> Unit)? = null
     ) {
         val safeStartMs = startMs.coerceAtLeast(0L)
         val endUs = if (endMs == Long.MAX_VALUE) {
@@ -245,7 +249,8 @@ object Mp4LosslessRemuxer {
             startUs = safeStartMs * 1000L,
             endUs = endUs,
             deltaRotationClockwise = 0,
-            onProgress = onProgress
+            onProgress = onProgress,
+            onWarning = onWarning
         )
     }
 
@@ -255,7 +260,8 @@ object Mp4LosslessRemuxer {
         outputFile: File,
         startMs: Long,
         endMs: Long,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        onWarning: ((String) -> Unit)? = null
     ) {
         val safeStartMs = startMs.coerceAtLeast(0L)
         val endUs = if (endMs == Long.MAX_VALUE) {
@@ -269,7 +275,8 @@ object Mp4LosslessRemuxer {
             startUs = safeStartMs * 1000L,
             endUs = endUs,
             deltaRotationClockwise = 0,
-            onProgress = onProgress
+            onProgress = onProgress,
+            onWarning = onWarning
         )
     }
 
@@ -278,7 +285,8 @@ object Mp4LosslessRemuxer {
         inputPath: Path,
         outputFile: File,
         deltaRotationClockwise: Int,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        onWarning: ((String) -> Unit)? = null
     ) {
         remuxSingle(
             input = inputFromPath(inputPath),
@@ -286,7 +294,8 @@ object Mp4LosslessRemuxer {
             startUs = 0L,
             endUs = Long.MAX_VALUE,
             deltaRotationClockwise = ((deltaRotationClockwise % 360) + 360) % 360,
-            onProgress = onProgress
+            onProgress = onProgress,
+            onWarning = onWarning
         )
     }
 
@@ -295,7 +304,8 @@ object Mp4LosslessRemuxer {
         inputFile: File,
         outputFile: File,
         deltaRotationClockwise: Int,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        onWarning: ((String) -> Unit)? = null
     ) {
         remuxSingle(
             input = inputFromFile(inputFile),
@@ -303,7 +313,8 @@ object Mp4LosslessRemuxer {
             startUs = 0L,
             endUs = Long.MAX_VALUE,
             deltaRotationClockwise = ((deltaRotationClockwise % 360) + 360) % 360,
-            onProgress = onProgress
+            onProgress = onProgress,
+            onWarning = onWarning
         )
     }
 
@@ -312,25 +323,28 @@ object Mp4LosslessRemuxer {
     fun mergeLossless(
         inputPaths: List<Path>,
         outputFile: File,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        onWarning: ((String) -> Unit)? = null
     ) {
-        mergeLosslessInputs(inputPaths.map { inputFromPath(it) }, outputFile, onProgress)
+        mergeLosslessInputs(inputPaths.map { inputFromPath(it) }, outputFile, onProgress, onWarning)
     }
 
     @Throws(IOException::class)
     fun mergeLossless(
         inputFiles: List<File>,
         outputFile: File,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        onWarning: ((String) -> Unit)? = null
     ) {
-        mergeLosslessInputs(inputFiles.map { inputFromFile(it) }, outputFile, onProgress)
+        mergeLosslessInputs(inputFiles.map { inputFromFile(it) }, outputFile, onProgress, onWarning)
     }
 
     @Throws(IOException::class)
     private fun mergeLosslessInputs(
         inputs: List<RemuxInput>,
         outputFile: File,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        onWarning: ((String) -> Unit)?
     ) {
         if (inputs.size < 2) {
             throw IOException("Inputs are not compatible for lossless merge: ${FastMergeIncompatibleReason.TOO_FEW_CLIPS}")
@@ -410,8 +424,14 @@ object Mp4LosslessRemuxer {
                 codedHeight = first.videoFormat.height,
                 formatPixelWidthHeightRatio = first.videoFormat.pixelWidthHeightRatio
             )
-            if (patchTarget != null && !Mp4AspectRatioPatcher.patchOutputFile(outputFile, patchTarget)) {
-                throw IOException("Failed to preserve MP4 aspect ratio metadata")
+            if (patchTarget != null) {
+                if (!Mp4AspectRatioPatcher.patchOutputFile(outputFile, patchTarget)) {
+                    throw IOException("Failed to preserve MP4 aspect ratio metadata")
+                }
+                emitWarning(
+                    onWarning,
+                    "Patched merged MP4 aspect ratio: pasp=${patchTarget.paspHSpacing}:${patchTarget.paspVSpacing}"
+                )
             }
             onProgress(100)
         } catch (e: Throwable) {
@@ -623,7 +643,8 @@ object Mp4LosslessRemuxer {
         startUs: Long,
         endUs: Long,
         deltaRotationClockwise: Int,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        onWarning: ((String) -> Unit)?
     ) {
         var releaseExtractor: Extractor? = null
         val dataSource = input.openDataSource()
@@ -806,14 +827,34 @@ object Mp4LosslessRemuxer {
                 formatPixelWidthHeightRatio = videoFormat.pixelWidthHeightRatio
             )
 
-            val anyAudioTrack = tracks.values.firstOrNull { it.trackType == C.TRACK_TYPE_AUDIO }
+            val nullMimeAudioCount = tracks.values.count {
+                it.trackType == C.TRACK_TYPE_AUDIO && it.format?.sampleMimeType == null
+            }
+            if (nullMimeAudioCount > 0) {
+                emitWarning(
+                    onWarning,
+                    "Ignored $nullMimeAudioCount audio track(s) with null MIME type during lossless remux"
+                )
+            }
+            val unsupportedAudioTrack = tracks.values.firstOrNull {
+                it.trackType == C.TRACK_TYPE_AUDIO &&
+                    it.format?.sampleMimeType != null &&
+                    it.format?.sampleMimeType !in Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES
+            }
             val audioTrack = tracks.values.firstOrNull {
                 it.trackType == C.TRACK_TYPE_AUDIO &&
                     it.format?.sampleMimeType in Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES
             }
-            if (anyAudioTrack != null && audioTrack == null) {
+            if (unsupportedAudioTrack != null && audioTrack == null) {
                 throw IOException(
-                    "Unsupported audio MIME for lossless MP4 remux: ${anyAudioTrack.format?.sampleMimeType}"
+                    "Unsupported audio MIME for lossless MP4 remux: ${unsupportedAudioTrack.format?.sampleMimeType}"
+                )
+            }
+            if (unsupportedAudioTrack != null && audioTrack != null) {
+                emitWarning(
+                    onWarning,
+                    "Skipped unsupported audio track (${unsupportedAudioTrack.format?.sampleMimeType}); " +
+                        "using ${audioTrack.format?.sampleMimeType}"
                 )
             }
 
@@ -840,6 +881,12 @@ object Mp4LosslessRemuxer {
 
             val map = checkNotNull(seekMap) { "Missing container SeekMap" }
             requireAnchorAtOrAfterStart = startUs > 0L && !map.isSeekable
+            if (requireAnchorAtOrAfterStart) {
+                emitWarning(
+                    onWarning,
+                    "Container SeekMap is not seekable; scanning sequentially to keyframe at/after ${startUs / 1000L}ms"
+                )
+            }
             val targetSeek = if (startUs > 0L && map.isSeekable) {
                 map.getSeekPoints(startUs).first
             } else {
@@ -873,8 +920,14 @@ object Mp4LosslessRemuxer {
             fos.close()
             fos = null
 
-            if (patchTarget != null && !Mp4AspectRatioPatcher.patchOutputFile(outputFile, patchTarget)) {
-                throw IOException("Failed to preserve MP4 aspect ratio metadata")
+            if (patchTarget != null) {
+                if (!Mp4AspectRatioPatcher.patchOutputFile(outputFile, patchTarget)) {
+                    throw IOException("Failed to preserve MP4 aspect ratio metadata")
+                }
+                emitWarning(
+                    onWarning,
+                    "Patched remuxed MP4 aspect ratio: pasp=${patchTarget.paspHSpacing}:${patchTarget.paspVSpacing}"
+                )
             }
             onProgress(100)
         } catch (e: Throwable) {
@@ -1045,11 +1098,18 @@ object Mp4LosslessRemuxer {
         }
     }
 
+    private fun emitWarning(onWarning: ((String) -> Unit)?, message: String) {
+        Log.w(TAG, message)
+        onWarning?.invoke(message)
+    }
+
     private fun throwIfInterrupted() {
         if (Thread.interrupted()) {
             throw InterruptedIOException("Lossless remux cancelled")
         }
     }
+
+    private const val TAG = "Mp4LosslessRemuxer"
 
     private class NotMp4Exception(message: String) : IOException(message)
 

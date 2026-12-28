@@ -7,7 +7,9 @@ package me.zhanghai.android.files.filejob
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.content.Context
 import android.os.Environment
+import android.os.PowerManager
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import java8.nio.file.Path
@@ -109,6 +111,13 @@ class VideoEditFileJob(
             outputName = displayOutputName,
             targetParent = targetParent
         )
+        val wakeLock = runCatching {
+            val pm = service.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VFiles:VideoEditJob")?.apply {
+                setReferenceCounted(false)
+                acquire(2L * 60L * 60L * 1000L)
+            }
+        }.getOrNull()
         try {
             ActiveVideoEditRegistry.register(id, sourcePaths, editKind)
             postProgress(displayOutputName, 0, indeterminate = true)
@@ -209,6 +218,11 @@ class VideoEditFileJob(
             )
             showToastOnMain(getString(R.string.video_edit_summary_failed))
         } finally {
+            runCatching {
+                if (wakeLock != null && wakeLock.isHeld) {
+                    wakeLock.release()
+                }
+            }
             ActiveVideoEditRegistry.unregister(id)
             if (directTempTarget != null) {
                 runCatching { directTempTarget.deleteIfExists() }

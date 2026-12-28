@@ -41,6 +41,11 @@ class VideoEditDiagnosticSession(
         events.add("[+${elapsedMs}ms] $message")
     }
 
+    fun recordWarning(message: String) {
+        val elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(0L)
+        events.add("[+${elapsedMs}ms] WARN: $message")
+    }
+
     fun recordFallback(stage: String, error: Throwable) {
         hasFallback = true
         val elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(0L)

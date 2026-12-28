@@ -18,10 +18,12 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.effect.Crop
+import androidx.media3.effect.DebugTraceUtil
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -172,7 +174,8 @@ class VideoTransformEngine(private val context: Context) {
                     outputFile = outputFile,
                     startMs = trimRange.startMs,
                     endMs = if (trimRange.clipToEndOfSource) Long.MAX_VALUE else trimRange.endMs,
-                    onProgress = onProgress
+                    onProgress = onProgress,
+                    onWarning = { diagnostics?.recordWarning(it) }
                 )
                 true
             } catch (e: InterruptedIOException) {
@@ -275,7 +278,8 @@ class VideoTransformEngine(private val context: Context) {
                     inputPath = inputPath,
                     outputFile = outputFile,
                     deltaRotationClockwise = spec.normalizedRotationDegrees,
-                    onProgress = onProgress
+                    onProgress = onProgress,
+                    onWarning = { diagnostics?.recordWarning(it) }
                 )
                 true
             } catch (e: InterruptedIOException) {
@@ -427,7 +431,8 @@ class VideoTransformEngine(private val context: Context) {
                 Mp4LosslessRemuxer.mergeLossless(
                     inputPaths = inputPaths,
                     outputFile = outputFile,
-                    onProgress = onProgress
+                    onProgress = onProgress,
+                    onWarning = { diagnostics?.recordWarning(it) }
                 )
                 true
             } catch (e: InterruptedIOException) {
@@ -468,6 +473,120 @@ class VideoTransformEngine(private val context: Context) {
             targetH,
             Presentation.LAYOUT_SCALE_TO_FIT
         )
+        val allHaveAudio = metas.all { it.hasAudio }
+        val noneHaveAudio = metas.none { it.hasAudio }
+        val canTranscodePerClipAndConcat = allHaveAudio || noneHaveAudio
+
+        if (canTranscodePerClipAndConcat) {
+            val partBaseDir = outputFile.parentFile?.takeIf { it.isDirectory && it.canWrite() }
+                ?: context.cacheDir
+            val partsDir = File(partBaseDir, ".vfiles_merge_parts_${System.nanoTime()}")
+            if (partsDir.mkdirs() || partsDir.isDirectory) {
+                try {
+                    val clipDurations = metas.map { it.durationMs.coerceAtLeast(1_000L) }
+                    val totalDurationMs = clipDurations.sum().coerceAtLeast(1L)
+                    val partFiles = ArrayList<File>(inputPaths.size)
+                    var completedDurationMs = 0L
+
+                    for (index in inputPaths.indices) {
+                        val path = inputPaths[index]
+                        val clipMeta = metas[index]
+                        val clipDurationMs = clipDurations[index]
+                        val partFile = File(partsDir, "part_$index.mp4")
+                        diagnostics?.recordEvent(
+                            "slowMerge part[$index/${inputPaths.size}] start: " +
+                                "${clipMeta.displayWidth}x${clipMeta.displayHeight} -> ${targetW}x${targetH}"
+                        )
+                        val audioProcessors = if (clipMeta.hasAudio) {
+                            listOf(SonicAudioProcessor().apply { setOutputSampleRateHz(48_000) })
+                        } else {
+                            emptyList()
+                        }
+                        val edited = EditedMediaItem.Builder(MediaItem.fromUri(resolveInputUri(path)))
+                            .setEffects(Effects(audioProcessors, listOf<Effect>(sharedPresentation)))
+                            .build()
+                        val composition = Composition.Builder(
+                            buildSequence(listOf(edited), clipMeta.hasAudio)
+                        )
+                            .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
+                            .build()
+                        val baseStartMs = completedDurationMs
+                        runTransformer(
+                            outputFile = partFile,
+                            configureBuilder = {
+                                configureRemoteStreamingIfNeeded(listOf(path))
+                                setVideoMimeType(MimeTypes.VIDEO_H264)
+                                setAudioMimeType(MimeTypes.AUDIO_AAC)
+                                setEncoderFactory(buildEncoderFactory(targetBitrate))
+                            },
+                            start = { transformer ->
+                                transformer.start(composition, partFile.absolutePath)
+                            },
+                            onProgress = { partPct ->
+                                val weighted = baseStartMs + (clipDurationMs * partPct.coerceIn(0, 100)) / 100L
+                                val overall = ((weighted * 92L) / totalDurationMs).toInt().coerceIn(0, 92)
+                                onProgress(overall)
+                            },
+                            diagnostics = diagnostics
+                        )
+                        partFiles.add(partFile)
+                        completedDurationMs += clipDurationMs
+                    }
+
+                    diagnostics?.recordEvent("slowMerge lossless concat ${partFiles.size} transcoded parts")
+                    val concatOk = try {
+                        Mp4LosslessRemuxer.mergeLossless(
+                            inputFiles = partFiles,
+                            outputFile = outputFile,
+                            onProgress = { concatPct ->
+                                onProgress(92 + (concatPct.coerceIn(0, 100) * 8) / 100)
+                            },
+                            onWarning = { diagnostics?.recordWarning(it) }
+                        )
+                        true
+                    } catch (e: InterruptedIOException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Lossless concat of transcoded parts failed, falling back to sequence", e)
+                        diagnostics?.recordFallback("slow_merge_part_concat", e)
+                        outputFile.delete()
+                        false
+                    }
+                    if (concatOk) {
+                        onProgress(100)
+                        return
+                    }
+
+                    // Fallback: all parts are already uniform H.264/AAC at targetW x targetH,
+                    // so sequence merge avoids cross-resolution hardware decoder stalls.
+                    val uniformItems = partFiles.map { file ->
+                        EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(file))).build()
+                    }
+                    val uniformComposition = Composition.Builder(
+                        buildSequence(uniformItems, hasAnyAudio)
+                    )
+                        .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
+                        .build()
+                    runTransformer(
+                        outputFile = outputFile,
+                        configureBuilder = {
+                            setVideoMimeType(MimeTypes.VIDEO_H264)
+                            setAudioMimeType(MimeTypes.AUDIO_AAC)
+                            setEncoderFactory(buildEncoderFactory(targetBitrate))
+                        },
+                        start = { transformer ->
+                            transformer.start(uniformComposition, outputFile.absolutePath)
+                        },
+                        onProgress = onProgress,
+                        diagnostics = diagnostics
+                    )
+                    return
+                } finally {
+                    runCatching { partsDir.deleteRecursively() }
+                }
+            }
+        }
+
         val editedItems = inputPaths.map { path ->
             EditedMediaItem.Builder(MediaItem.fromUri(resolveInputUri(path)))
                 .setEffects(Effects(emptyList(), listOf<Effect>(sharedPresentation)))
@@ -528,12 +647,14 @@ class VideoTransformEngine(private val context: Context) {
         val errorRef = AtomicReference<Throwable?>(null)
         val finished = AtomicBoolean(false)
         val transformerRef = AtomicReference<Transformer?>(null)
+        val prevTracing = DebugTraceUtil.enableTracing
+        DebugTraceUtil.enableTracing = true
 
         try {
             handler.post {
                 try {
                     val muxerFactory = TolerantMp4MuxerFactory(
-                        onWarning = { msg -> diagnostics?.recordEvent("MUXER_WARN: $msg") }
+                        onWarning = { msg -> diagnostics?.recordWarning("MUXER: $msg") }
                     )
                     val builder = Transformer.Builder(context)
                         .setLooper(thread.looper)
@@ -621,6 +742,7 @@ class VideoTransformEngine(private val context: Context) {
                 throw IOException(detail, err)
             }
         } finally {
+            DebugTraceUtil.enableTracing = prevTracing
             thread.quitSafely()
         }
     }
@@ -715,7 +837,7 @@ class VideoTransformEngine(private val context: Context) {
         private const val TAG = "VideoTransformEngine"
         private const val MIN_TRIM_DURATION_MS = 100L
         private const val END_OF_SOURCE_TOLERANCE_MS = 50L
-        private const val MAX_DELAY_BETWEEN_MUXER_SAMPLES_MS = 60_000L
+        private const val MAX_DELAY_BETWEEN_MUXER_SAMPLES_MS = 180_000L
 
         internal fun resolveSafeTrimRangeMs(
             startMs: Long,
