@@ -234,8 +234,8 @@ object Mp4LosslessRemuxer {
         outputFile: File,
         startMs: Long,
         endMs: Long,
-        onProgress: (Int) -> Unit,
-        onWarning: ((String) -> Unit)? = null
+        onWarning: ((String) -> Unit)? = null,
+        onProgress: (Int) -> Unit
     ) {
         val safeStartMs = startMs.coerceAtLeast(0L)
         val endUs = if (endMs == Long.MAX_VALUE) {
@@ -260,8 +260,8 @@ object Mp4LosslessRemuxer {
         outputFile: File,
         startMs: Long,
         endMs: Long,
-        onProgress: (Int) -> Unit,
-        onWarning: ((String) -> Unit)? = null
+        onWarning: ((String) -> Unit)? = null,
+        onProgress: (Int) -> Unit
     ) {
         val safeStartMs = startMs.coerceAtLeast(0L)
         val endUs = if (endMs == Long.MAX_VALUE) {
@@ -285,8 +285,8 @@ object Mp4LosslessRemuxer {
         inputPath: Path,
         outputFile: File,
         deltaRotationClockwise: Int,
-        onProgress: (Int) -> Unit,
-        onWarning: ((String) -> Unit)? = null
+        onWarning: ((String) -> Unit)? = null,
+        onProgress: (Int) -> Unit
     ) {
         remuxSingle(
             input = inputFromPath(inputPath),
@@ -304,8 +304,8 @@ object Mp4LosslessRemuxer {
         inputFile: File,
         outputFile: File,
         deltaRotationClockwise: Int,
-        onProgress: (Int) -> Unit,
-        onWarning: ((String) -> Unit)? = null
+        onWarning: ((String) -> Unit)? = null,
+        onProgress: (Int) -> Unit
     ) {
         remuxSingle(
             input = inputFromFile(inputFile),
@@ -323,8 +323,8 @@ object Mp4LosslessRemuxer {
     fun mergeLossless(
         inputPaths: List<Path>,
         outputFile: File,
-        onProgress: (Int) -> Unit,
-        onWarning: ((String) -> Unit)? = null
+        onWarning: ((String) -> Unit)? = null,
+        onProgress: (Int) -> Unit
     ) {
         mergeLosslessInputs(inputPaths.map { inputFromPath(it) }, outputFile, onProgress, onWarning)
     }
@@ -333,8 +333,8 @@ object Mp4LosslessRemuxer {
     fun mergeLossless(
         inputFiles: List<File>,
         outputFile: File,
-        onProgress: (Int) -> Unit,
-        onWarning: ((String) -> Unit)? = null
+        onWarning: ((String) -> Unit)? = null,
+        onProgress: (Int) -> Unit
     ) {
         mergeLosslessInputs(inputFiles.map { inputFromFile(it) }, outputFile, onProgress, onWarning)
     }
