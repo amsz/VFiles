@@ -471,8 +471,6 @@
     <string name="file_properties_checksum_compare_no_match">No se ha encontrado ninguna coincidencia</string>
     <string name="storage_file_system_root_title">Raíz</string>
     <string name="storage_internal_storage">Almacenamiento interno</string>
-    <string name="storage_list_title">Almacenamiento</string>
-    <string name="storage_list_empty">No hay almacenamiento</string>
     <string name="storage_add_storage_title">Añadir almacenamiento</string>
     <string name="storage_add_storage_document_tree">Almacenamiento externo</string>
     <string name="storage_add_storage_ftp_server">Servidor FTP</string>
@@ -734,10 +732,19 @@
         <item>En base al ahorro de batería</item>
     </string-array>
     <string name="settings_black_night_mode">Usar negro puro</string>
+    <string name="settings_neutral_app_bar_title">Encabezado neutro</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>Desactivado</item>
+        <item>En modo día</item>
+        <item>En modo noche</item>
+        <item>Siempre</item>
+    </string-array>
     <string name="settings_file_list_animation_title">Animación en la lista de archivos</string>
     <string name="settings_double_back_to_exit_title">Pulsar Atrás dos veces para salir</string>
     <string name="settings_edge_to_edge_title">Pantalla de borde a borde</string>
     <string name="settings_edge_to_edge_summary">El contenido se desplaza detrás de las barras de estado y de navegación</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">Mantener las subcarpetas visitadas en la ruta</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">Las carpetas dejadas al subir siguen en la ruta</string>
     <string name="settings_file_name_ellipsize_title">En nombres de archivo extensos</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Mostrar la última parte</item>
@@ -747,12 +754,14 @@
     </string-array>
     <string name="settings_behavior_title">Comportamiento</string>
     <string name="settings_default_directory_title">Carpeta predeterminada</string>
-    <string name="settings_standard_directories_title">Carpetas estándar</string>
-    <string name="settings_standard_directories_summary_empty">Ninguna carpeta estándar habilitada</string>
     <string name="settings_standard_directory_gallery_summary">Fotos y vídeos del dispositivo</string>
     <string name="settings_standard_directory_music_summary">Canciones del dispositivo</string>
     <string name="settings_bookmark_directories_title">Carpetas fijadas</string>
     <string name="settings_bookmark_directories_summary_empty">Sin carpetas fijadas</string>
+    <string name="settings_sidebar_title">Barra lateral</string>
+    <string name="settings_sidebar_summary_empty">No se muestra nada</string>
+    <string name="settings_sidebar_preview">Vista previa</string>
+    <string name="settings_sidebar_add_storage_summary">Acceso directo para añadir un almacenamiento o un servidor</string>
     <string name="settings_root_strategy_title">Modo de acceso administrativo o Shizuku</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="one">Tienes %1$,d operaciones de archivo ejecutándose y cambiar el modo de acceso administrativo puede causar errores inesperados. ¿Estás seguro que quieres cambiarlo ahora?</item>

@@ -409,8 +409,6 @@
     <string name="file_properties_checksum_compare_no_match">일치하는 체크섬 없음</string>
     <string name="storage_file_system_root_title">루트</string>
     <string name="storage_internal_storage">내부 저장소</string>
-    <string name="storage_list_title">저장소</string>
-    <string name="storage_list_empty">저장소 없음</string>
     <string name="storage_add_storage_title">저장소 추가</string>
     <string name="storage_add_storage_document_tree">외부 저장소</string>
     <string name="storage_add_storage_ftp_server">FTP 서버</string>
@@ -664,10 +662,19 @@
         <item>배터리 절약 모드 사용 시</item>
     </string-array>
     <string name="settings_black_night_mode">다크 모드에 검정색 사용</string>
+    <string name="settings_neutral_app_bar_title">중립 헤더</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>사용 안함</item>
+        <item>주간 모드에서</item>
+        <item>야간 모드에서</item>
+        <item>항상</item>
+    </string-array>
     <string name="settings_file_list_animation_title">파일 목록 애니메이션</string>
     <string name="settings_double_back_to_exit_title">뒤로를 두 번 눌러 종료</string>
     <string name="settings_edge_to_edge_title">엣지 투 엣지 화면</string>
     <string name="settings_edge_to_edge_summary">콘텐츠가 상태 표시줄과 탐색 표시줄 뒤로 스크롤됩니다</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">방문한 하위 폴더를 경로에 유지</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">상위로 이동할 때 떠난 폴더가 경로에 남습니다</string>
     <string name="settings_file_name_ellipsize_title">긴 파일 이름 표시</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>앞부분 생략</item>
@@ -677,12 +684,14 @@
     </string-array>
     <string name="settings_behavior_title">세부 기능</string>
     <string name="settings_default_directory_title">기본 폴더</string>
-    <string name="settings_standard_directories_title">주요 폴더</string>
-    <string name="settings_standard_directories_summary_empty">설정된 주요 폴더 없음</string>
     <string name="settings_standard_directory_gallery_summary">기기의 사진 및 동영상</string>
     <string name="settings_standard_directory_music_summary">기기의 노래</string>
     <string name="settings_bookmark_directories_title">즐겨찾기 폴더</string>
     <string name="settings_bookmark_directories_summary_empty">즐겨찾기된 폴더 없음</string>
+    <string name="settings_sidebar_title">사이드바</string>
+    <string name="settings_sidebar_summary_empty">표시되는 항목 없음</string>
+    <string name="settings_sidebar_preview">미리보기</string>
+    <string name="settings_sidebar_add_storage_summary">저장소 또는 서버를 추가하는 바로가기</string>
     <string name="settings_root_strategy_title">루트 또는 Shizuku 액세스 모드</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="other">아직 %1$,d개의 파일 작업이 진행 중입니다. 지금 루트 액세스 모드를 변경하면 예기치 못한 오류가 발생할 수 있습니다. 정말 지금 변경하시겠습니까?</item>

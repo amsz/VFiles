@@ -38,7 +38,7 @@ android {
         //noinspection OldTargetApi
         targetSdk = 36
         versionCode = providers.of(MinutesSince2024::class) {}.get()
-        versionName = "3.8.2"
+        versionName = "3.9.0"
         resValue("string", "app_version", "$versionName ($versionCode)")
         buildConfigField(
             "String", "FILE_PROVIDIER_AUTHORITY", "APPLICATION_ID + \".file_provider\""

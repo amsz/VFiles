@@ -410,8 +410,6 @@
 
     <string name="storage_file_system_root_title">根目录</string>
     <string name="storage_internal_storage">内部存储</string>
-    <string name="storage_list_title">存储空间</string>
-    <string name="storage_list_empty">无存储空间</string>
     <string name="storage_add_storage_title">添加存储空间</string>
     <string name="storage_add_storage_document_tree">外部存储空间</string>
     <string name="storage_add_storage_ftp_server">FTP 服务器</string>
@@ -667,6 +665,13 @@
         <item>基于省电模式</item>
     </string-array>
     <string name="settings_black_night_mode">黑色夜间模式</string>
+    <string name="settings_neutral_app_bar_title">中性标题栏</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>关闭</item>
+        <item>日间模式下</item>
+        <item>夜间模式下</item>
+        <item>始终</item>
+    </string-array>
     <string name="settings_file_list_animation_title">文件列表动画</string>
     <string name="settings_double_back_to_exit_title">按两次返回键退出</string>
     <string name="settings_enable_trash_title">启用回收站</string>
@@ -675,6 +680,8 @@
     <string name="settings_edge_to_edge_summary">内容在状态栏和导航栏后方滚动</string>
     <string name="settings_compact_mode_title">紧凑模式</string>
     <string name="settings_compact_mode_summary">减小显示的行高与间距</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">在路径中保留访问过的子文件夹</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">返回上级时离开的文件夹仍保留在路径中</string>
     <string name="settings_file_name_ellipsize_title">显示长文件名</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>省略开头</item>
@@ -684,12 +691,14 @@
     </string-array>
     <string name="settings_behavior_title">行为</string>
     <string name="settings_default_directory_title">默认文件夹</string>
-    <string name="settings_standard_directories_title">标准文件夹</string>
-    <string name="settings_standard_directories_summary_empty">未启用标准文件夹</string>
     <string name="settings_standard_directory_gallery_summary">设备上的照片和视频</string>
     <string name="settings_standard_directory_music_summary">设备上的歌曲</string>
     <string name="settings_bookmark_directories_title">书签文件夹</string>
     <string name="settings_bookmark_directories_summary_empty">无书签文件夹</string>
+    <string name="settings_sidebar_title">侧边栏</string>
+    <string name="settings_sidebar_summary_empty">未显示任何内容</string>
+    <string name="settings_sidebar_preview">预览</string>
+    <string name="settings_sidebar_add_storage_summary">添加存储空间或服务器的快捷方式</string>
     <string name="settings_root_strategy_title">Root 或 Shizuku 访问模式</string>
     <string-array name="settings_root_strategy_entries">
         <item>仅普通访问</item>

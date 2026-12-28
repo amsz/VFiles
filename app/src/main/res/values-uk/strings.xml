@@ -504,8 +504,6 @@
     <string name="file_properties_checksum_compare_no_match">Відповідної контрольної суми не знайдено</string>
     <string name="storage_file_system_root_title">Root</string>
     <string name="storage_internal_storage">Внутрішня пам\'ять</string>
-    <string name="storage_list_title">Сховище</string>
-    <string name="storage_list_empty">Нема сховища</string>
     <string name="storage_add_storage_title">Додати сховище</string>
     <string name="storage_add_storage_document_tree">Зовнішнє сховище</string>
     <string name="storage_add_storage_ftp_server">FTP-сервер</string>
@@ -771,10 +769,19 @@
         <item>На основі режиму економії батареї</item>
     </string-array>
     <string name="settings_black_night_mode">Чорний нічний режим</string>
+    <string name="settings_neutral_app_bar_title">Нейтральна шапка</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>Вимкнено</item>
+        <item>У денному режимі</item>
+        <item>У нічному режимі</item>
+        <item>Завжди</item>
+    </string-array>
     <string name="settings_file_list_animation_title">Анімація списку файлів</string>
     <string name="settings_double_back_to_exit_title">Вихід подвійним натисканням «Назад»</string>
     <string name="settings_edge_to_edge_title">Відображення від краю до краю</string>
     <string name="settings_edge_to_edge_summary">Вміст прокручується під рядком стану та панеллю навігації</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">Зберігати відвідані підпапки в шляху</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">Папки, залишені під час переходу вгору, лишаються в шляху</string>
     <string name="settings_file_name_ellipsize_title">Відображати довгі назви файлів</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Еліпсувати початок</item>
@@ -784,12 +791,14 @@
     </string-array>
     <string name="settings_behavior_title">Поведінка</string>
     <string name="settings_default_directory_title">Типова тека</string>
-    <string name="settings_standard_directories_title">Стандартні теки</string>
-    <string name="settings_standard_directories_summary_empty">Нема ввімкнених стандартних тек</string>
     <string name="settings_standard_directory_gallery_summary">Фото та відео на пристрої</string>
     <string name="settings_standard_directory_music_summary">Треки на пристрої</string>
     <string name="settings_bookmark_directories_title">Теки закладок</string>
     <string name="settings_bookmark_directories_summary_empty">Нема тек закладок</string>
+    <string name="settings_sidebar_title">Бічна панель</string>
+    <string name="settings_sidebar_summary_empty">Нічого не показано</string>
+    <string name="settings_sidebar_preview">Попередній перегляд</string>
+    <string name="settings_sidebar_add_storage_summary">Ярлик для додавання сховища або сервера</string>
     <string name="settings_root_strategy_title">Режим доступу root або Shizuku</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="one">У вас запущена %1$,d файлова операція, і зміна режиму root доступу зараз може призвести до неочікуваної помилки. Ви впевнені, що хочете змінити його зараз?</item>

@@ -437,8 +437,6 @@
     <string name="file_properties_checksum_compare_no_match">Ez da bat datorren kontrol-baturarik aurkitu</string>
     <string name="storage_file_system_root_title">Erroa</string>
     <string name="storage_internal_storage">Barne-biltegiratzea</string>
-    <string name="storage_list_title">Biltegiak</string>
-    <string name="storage_list_empty">Biltegirik ez</string>
     <string name="storage_add_storage_title">Gehitu biltegia</string>
     <string name="storage_add_storage_document_tree">Kanpoko biltegia</string>
     <string name="storage_add_storage_ftp_server">FTP zerbitzaria</string>
@@ -642,10 +640,19 @@
         <item>Bateria aurrezlearen arabera</item>
     </string-array>
     <string name="settings_black_night_mode">Gauerako modu beltza</string>
+    <string name="settings_neutral_app_bar_title">Goiburu neutroa</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>Desaktibatuta</item>
+        <item>Egun moduan</item>
+        <item>Gau moduan</item>
+        <item>Beti</item>
+    </string-array>
     <string name="settings_file_list_animation_title">Fitxategien zerrendaren animazioa</string>
     <string name="settings_double_back_to_exit_title">Sakatu atzera bi aldiz irteteko</string>
     <string name="settings_edge_to_edge_title">Ertzetik ertzerako pantaila</string>
     <string name="settings_edge_to_edge_summary">Edukia egoera- eta nabigazio-barren atzetik korritzen da</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">Mantendu bisitatutako azpikarpetak bidean</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">Gora joatean utzitako karpetak bidean geratzen dira</string>
     <string name="settings_file_name_ellipsize_title">Fitxategi-izen luzeen bistaratzea</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Laburtu hasiera</item>
@@ -655,12 +662,14 @@
     </string-array>
     <string name="settings_behavior_title">Portaera</string>
     <string name="settings_default_directory_title">Lehenetsitako karpeta</string>
-    <string name="settings_standard_directories_title">Karpeta estandarrak</string>
-    <string name="settings_standard_directories_summary_empty">Ez da karpeta estandarrik gaitu</string>
     <string name="settings_standard_directory_gallery_summary">Gailuko argazkiak eta bideoak</string>
     <string name="settings_standard_directory_music_summary">Gailuko abestiak</string>
     <string name="settings_bookmark_directories_title">Karpeten laster-markak</string>
     <string name="settings_bookmark_directories_summary_empty">Karpeten laster-markarik ez</string>
+    <string name="settings_sidebar_title">Alboko barra</string>
+    <string name="settings_sidebar_summary_empty">Ez da ezer erakusten</string>
+    <string name="settings_sidebar_preview">Aurrebista</string>
+    <string name="settings_sidebar_add_storage_summary">Biltegiratze edo zerbitzari bat gehitzeko lasterbidea</string>
     <string name="settings_root_strategy_title">Root edo Shizuku sarbidea modua</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="one">Eragiketa %1$,d duzu abian eta root sarbide modua orain aldatzeak ustekabeko errorea sortu dezake. Ziur orain aldatu nahi duzula?</item>

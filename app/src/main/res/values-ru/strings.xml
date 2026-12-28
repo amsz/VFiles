@@ -504,8 +504,6 @@
     <string name="file_properties_checksum_compare_no_match">Соответствующая контрольная сумма не найдена</string>
     <string name="storage_file_system_root_title">Root</string>
     <string name="storage_internal_storage">Внутренняя память</string>
-    <string name="storage_list_title">Накопитель</string>
-    <string name="storage_list_empty">Нет накопителей</string>
     <string name="storage_add_storage_title">Добавить накопитель</string>
     <string name="storage_add_storage_document_tree">Внешний накопитель</string>
     <string name="storage_add_storage_ftp_server">FTP-сервер</string>
@@ -771,10 +769,19 @@
         <item>На основе энергосберегающего режима</item>
     </string-array>
     <string name="settings_black_night_mode">Ночная тема</string>
+    <string name="settings_neutral_app_bar_title">Нейтральная шапка</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>Выключено</item>
+        <item>В дневном режиме</item>
+        <item>В ночном режиме</item>
+        <item>Всегда</item>
+    </string-array>
     <string name="settings_file_list_animation_title">Анимация списка файлов</string>
     <string name="settings_double_back_to_exit_title">Выход двойным нажатием «Назад»</string>
     <string name="settings_edge_to_edge_title">Отображение от края до края</string>
     <string name="settings_edge_to_edge_summary">Содержимое прокручивается под строкой состояния и панелью навигации</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">Сохранять посещённые подпапки в пути</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">Папки, покинутые при переходе вверх, остаются в пути</string>
     <string name="settings_file_name_ellipsize_title">Отображать длинные имена файлов</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Многоточие в начале</item>
@@ -784,12 +791,14 @@
     </string-array>
     <string name="settings_behavior_title">Поведение</string>
     <string name="settings_default_directory_title">Папка по умолчанию</string>
-    <string name="settings_standard_directories_title">Стандартные папки</string>
-    <string name="settings_standard_directories_summary_empty">Стандартные папки не включены</string>
     <string name="settings_standard_directory_gallery_summary">Фото и видео на устройстве</string>
     <string name="settings_standard_directory_music_summary">Треки на устройстве</string>
     <string name="settings_bookmark_directories_title">Закладки папок</string>
     <string name="settings_bookmark_directories_summary_empty">Нет закладок папок</string>
+    <string name="settings_sidebar_title">Боковая панель</string>
+    <string name="settings_sidebar_summary_empty">Ничего не отображается</string>
+    <string name="settings_sidebar_preview">Предпросмотр</string>
+    <string name="settings_sidebar_add_storage_summary">Ярлык для добавления хранилища или сервера</string>
     <string name="settings_root_strategy_title">Root- или Shizuku-доступ</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="one">У вас запущена %1$,d файловая операция и изменение режима root-доступа может привести к непредвиденной ошибке. Вы уверены, что хотите изменить сейчас?</item>

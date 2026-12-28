@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
@@ -51,15 +50,11 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DrawerDefaults
-import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -103,7 +98,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -113,7 +107,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.min
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -140,12 +133,12 @@ import me.zhanghai.android.files.music.MiniMusicPlayer
 import me.zhanghai.android.files.music.MusicPlaybackService
 import me.zhanghai.android.files.music.MusicPlayerDestination
 import me.zhanghai.android.files.music.rememberMusicController
+import me.zhanghai.android.files.navigation.NAVIGATION_DRAWER_WIDTH
 import me.zhanghai.android.files.navigation.NavigationDrawerContent
+import me.zhanghai.android.files.navigation.NavigationModalDrawer
 import me.zhanghai.android.files.provider.archive.ArchiveHeaderEncryptedException
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.storage.StorageVolumeList
-import me.zhanghai.android.files.theme.NavigationBarBackgroundEffect
-import me.zhanghai.android.files.theme.StatusBarBackgroundEffect
 import me.zhanghai.android.files.trash.TrashUndoBar
 import me.zhanghai.android.files.ui.ActionButton
 import me.zhanghai.android.files.ui.AppScaffold
@@ -432,7 +425,7 @@ fun FileListScreen(controller: FileListController, viewModel: FileListViewModel)
         if (hasPersistentDrawer) {
             screen()
         } else {
-            FileListModalDrawer(drawerState, drawerContent, screen)
+            NavigationModalDrawer(drawerState, drawerContent, content = screen)
         }
     }
 
@@ -485,72 +478,6 @@ private fun EndRevealVisibility(
 
 // Like the search of Omnify.
 private const val END_REVEAL_MILLIS = 300
-
-private val DRAWER_MAX_WIDTH = 320.dp
-private val DRAWER_SCREEN_EDGE_MARGIN = 56.dp
-
-@Composable
-private fun FileListModalDrawer(
-    drawerState: DrawerState,
-    drawerContent: @Composable (Modifier, PaddingValues) -> Unit,
-    content: @Composable () -> Unit
-) {
-    val coroutineScope = rememberCoroutineScope()
-    // Edge to edge, the items scroll behind the system bars instead of stopping at them.
-    val isEdgeToEdge by Settings.EDGE_TO_EDGE.flow.collectAsState()
-    val isOpening = drawerState.targetValue == DrawerValue.Open
-    if (isOpening) {
-        StatusBarBackgroundEffect(MaterialTheme.colorScheme.surface)
-        NavigationBarBackgroundEffect(MaterialTheme.colorScheme.surface)
-    }
-    val windowWidth = with(LocalDensity.current) {
-        LocalWindowInfo.current.containerSize.width.toDp()
-    }
-    ModalNavigationDrawer(
-        drawerContent = {
-            ModalDrawerSheet(
-                modifier = Modifier
-                    .width(min(windowWidth - DRAWER_SCREEN_EDGE_MARGIN, DRAWER_MAX_WIDTH))
-                    // The D-pad stays in the drawer while it's open, and right closes it.
-                    .focusProperties { onEnter = { if (!isOpening) cancelFocusChange() } }
-                    .focusGroup()
-                    .onPreviewKeyEvent {
-                        val isRight = it.type == KeyEventType.KeyDown &&
-                            it.key == Key.DirectionRight
-                        if (isRight) {
-                            coroutineScope.launch { drawerState.close() }
-                        }
-                        isRight
-                    },
-                drawerContainerColor = MaterialTheme.colorScheme.surface,
-                windowInsets = if (isEdgeToEdge) {
-                    DrawerDefaults.windowInsets.only(WindowInsetsSides.Start)
-                } else {
-                    DrawerDefaults.windowInsets
-                }
-            ) {
-                drawerContent(
-                    Modifier.fillMaxHeight(),
-                    if (isEdgeToEdge) {
-                        DrawerDefaults.windowInsets.only(WindowInsetsSides.Vertical)
-                            .asPaddingValues()
-                    } else {
-                        PaddingValues()
-                    }
-                )
-            }
-        },
-        drawerState = drawerState
-    ) {
-        Box(
-            modifier = Modifier
-                .focusProperties { onEnter = { if (isOpening) cancelFocusChange() } }
-                .focusGroup()
-        ) {
-            content()
-        }
-    }
-}
 
 @Composable
 private fun FileListScaffold(
@@ -769,7 +696,7 @@ private fun FileListScaffold(
                     enter = expandHorizontally(),
                     exit = shrinkHorizontally()
                 ) {
-                    Surface(modifier = Modifier.width(DRAWER_MAX_WIDTH)) {
+                    Surface(modifier = Modifier.width(NAVIGATION_DRAWER_WIDTH)) {
                         persistentDrawer(Modifier.fillMaxHeight())
                     }
                 }

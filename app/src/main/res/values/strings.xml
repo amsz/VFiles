@@ -540,8 +540,6 @@
 
     <string name="storage_file_system_root_title">Root</string>
     <string name="storage_internal_storage">Internal storage</string>
-    <string name="storage_list_title">Storage</string>
-    <string name="storage_list_empty">No storage</string>
     <string name="storage_add_storage_title">Add storage</string>
     <string name="storage_add_storage_android_data" translatable="false">Android/data</string>
     <string name="storage_add_storage_android_obb" translatable="false">Android/obb</string>
@@ -840,6 +838,13 @@
         <item>Based on battery saver</item>
     </string-array>
     <string name="settings_black_night_mode">Black night mode</string>
+    <string name="settings_neutral_app_bar_title">Neutral header</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>Off</item>
+        <item>In day mode</item>
+        <item>In night mode</item>
+        <item>Always</item>
+    </string-array>
     <string name="settings_file_list_animation_title">File list animation</string>
     <string name="settings_double_back_to_exit_title">Press back twice to exit</string>
     <string name="settings_enable_trash_title">Enable trash</string>
@@ -848,6 +853,8 @@
     <string name="settings_edge_to_edge_summary">Content scrolls behind the status and navigation bars</string>
     <string name="settings_compact_mode_title">Compact mode</string>
     <string name="settings_compact_mode_summary">Use smaller row heights in file lists and the sidebar</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">Keep visited subfolders in the path</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">Folders left by going up stay in the path</string>
     <string name="settings_file_name_ellipsize_title">Display long file name</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Ellipsize the beginning</item>
@@ -857,15 +864,14 @@
     </string-array>
     <string name="settings_behavior_title">Behavior</string>
     <string name="settings_default_directory_title">Default folder</string>
-    <string name="settings_storages_title" translatable="false">@string/storage_list_title</string>
-    <string name="settings_storages_summary_empty" translatable="false">@string/storage_list_empty</string>
-    <string name="settings_standard_directories_title">Standard folders</string>
-    <string name="settings_standard_directories_summary_empty">No standard folders enabled</string>
-    <string name="settings_standard_directory_list_title" translatable="false">@string/settings_standard_directories_title</string>
     <string name="settings_standard_directory_gallery_summary">Photos and videos of the device</string>
     <string name="settings_standard_directory_music_summary">Songs of the device</string>
     <string name="settings_bookmark_directories_title">Bookmark folders</string>
     <string name="settings_bookmark_directories_summary_empty">No bookmark folders</string>
+    <string name="settings_sidebar_title">Sidebar</string>
+    <string name="settings_sidebar_summary_empty">Nothing shown</string>
+    <string name="settings_sidebar_preview">Preview</string>
+    <string name="settings_sidebar_add_storage_summary">Shortcut to add a storage or a server</string>
     <string name="settings_bookmark_directory_list_title" translatable="false">@string/settings_bookmark_directories_title</string>
     <string name="settings_bookmark_directory_list_empty" translatable="false">@string/settings_bookmark_directories_summary_empty</string>
     <string name="settings_bookmark_directory_list_add" translatable="false">@string/file_list_action_add_bookmark</string>

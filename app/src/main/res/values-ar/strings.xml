@@ -564,8 +564,6 @@
     <string name="file_properties_checksum_compare_no_match">لم يتم العثور على المجموع الاختباري المطابق</string>
     <string name="storage_file_system_root_title">الروت</string>
     <string name="storage_internal_storage">التخزين الداخلي</string>
-    <string name="storage_list_title">وحدة تخزين</string>
-    <string name="storage_list_empty">لا توجد وحدة تخزين</string>
     <string name="storage_add_storage_title">إضافة وحدة تخزين</string>
     <string name="storage_add_storage_document_tree">وحدة التخزين الخارجية</string>
     <string name="storage_add_storage_ftp_server">خادم FTP </string>
@@ -839,10 +837,19 @@
         <item>يعتمد على وضع توفير الطاقة</item>
     </string-array>
     <string name="settings_black_night_mode">الوضع الليلي الأسود</string>
+    <string name="settings_neutral_app_bar_title">رأس محايد</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>معطّل</item>
+        <item>في الوضع النهاري</item>
+        <item>في الوضع الليلي</item>
+        <item>دائمًا</item>
+    </string-array>
     <string name="settings_file_list_animation_title">التأثيرات المتحركة لقائمة الملفات</string>
     <string name="settings_double_back_to_exit_title">اضغط رجوع مرتين للخروج</string>
     <string name="settings_edge_to_edge_title">العرض من الحافة إلى الحافة</string>
     <string name="settings_edge_to_edge_summary">يمر المحتوى خلف شريطي الحالة والتنقل</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">الاحتفاظ بالمجلدات الفرعية التي تمت زيارتها في المسار</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">تبقى المجلدات التي تُركت عند الصعود في المسار</string>
     <string name="settings_file_name_ellipsize_title">عرض اسم ملف طويل</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>قلل من البداية</item>
@@ -852,12 +859,14 @@
     </string-array>
     <string name="settings_behavior_title">السلوك</string>
     <string name="settings_default_directory_title">المجلد الإفتراضى</string>
-    <string name="settings_standard_directories_title">المجلدات الأساسية</string>
-    <string name="settings_standard_directories_summary_empty">لم يتم تمكين المجلدات الأساسية</string>
     <string name="settings_standard_directory_gallery_summary">صور وفيديوهات الجهاز</string>
     <string name="settings_standard_directory_music_summary">أغاني الجهاز</string>
     <string name="settings_bookmark_directories_title">مجلدات الإشارات المرجعية</string>
     <string name="settings_bookmark_directories_summary_empty">لا توجد مجلدات الإشارات المرجعية</string>
+    <string name="settings_sidebar_title">الشريط الجانبي</string>
+    <string name="settings_sidebar_summary_empty">لا يُعرض شيء</string>
+    <string name="settings_sidebar_preview">معاينة</string>
+    <string name="settings_sidebar_add_storage_summary">اختصار لإضافة مساحة تخزين أو خادم</string>
     <string name="settings_root_strategy_title">وضع الروت أو Shizuku</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="zero">لديك %1$,d عملية ملف قيد التشغيل وقد يؤدي تغيير وضع الوصول إلى الجذر الآن إلى حدوث خطأ غير متوقع. هل أنت متأكد أنك تريد تغييره الآن؟</item>

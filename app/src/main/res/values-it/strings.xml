@@ -471,8 +471,6 @@
     <string name="file_properties_checksum_compare_no_match">Nessun checksum corrispondente trovato</string>
     <string name="storage_file_system_root_title">Root</string>
     <string name="storage_internal_storage">Memoria interna</string>
-    <string name="storage_list_title">Archiviazione</string>
-    <string name="storage_list_empty">Nessuna archiviazione</string>
     <string name="storage_add_storage_title">Aggiungi archiviazione</string>
     <string name="storage_add_storage_document_tree">Archiviazione esterna</string>
     <string name="storage_add_storage_ftp_server">Server FTP</string>
@@ -734,10 +732,19 @@
         <item>A seconda del risparmio energetico</item>
     </string-array>
     <string name="settings_black_night_mode">Modalità notte nera</string>
+    <string name="settings_neutral_app_bar_title">Intestazione neutra</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>Disattivata</item>
+        <item>In modalità giorno</item>
+        <item>In modalità notte</item>
+        <item>Sempre</item>
+    </string-array>
     <string name="settings_file_list_animation_title">Animazione elenco file</string>
     <string name="settings_double_back_to_exit_title">Premi Indietro due volte per uscire</string>
     <string name="settings_edge_to_edge_title">Visualizzazione edge-to-edge</string>
     <string name="settings_edge_to_edge_summary">Il contenuto scorre dietro la barra di stato e la barra di navigazione</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">Mantieni le sottocartelle visitate nel percorso</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">Le cartelle lasciate risalendo restano nel percorso</string>
     <string name="settings_file_name_ellipsize_title">Mostra nomi file lunghi</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Puntini all\'inizio</item>
@@ -747,12 +754,14 @@
     </string-array>
     <string name="settings_behavior_title">Comportamento</string>
     <string name="settings_default_directory_title">Cartella predefinita</string>
-    <string name="settings_standard_directories_title">Cartelle standard</string>
-    <string name="settings_standard_directories_summary_empty">Nessuna cartella standard attivata</string>
     <string name="settings_standard_directory_gallery_summary">Foto e video del dispositivo</string>
     <string name="settings_standard_directory_music_summary">Brani del dispositivo</string>
     <string name="settings_bookmark_directories_title">Cartelle segnalibri</string>
     <string name="settings_bookmark_directories_summary_empty">Nessuna cartella per segnalibri</string>
+    <string name="settings_sidebar_title">Barra laterale</string>
+    <string name="settings_sidebar_summary_empty">Nessun elemento mostrato</string>
+    <string name="settings_sidebar_preview">Anteprima</string>
+    <string name="settings_sidebar_add_storage_summary">Scorciatoia per aggiungere una memoria o un server</string>
     <string name="settings_root_strategy_title">Modalità di accesso root o Shizuku</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="one">È in corso %1$,d operazione su file e cambiare ora la modalità di accesso root potrebbe causare un errore. Sei sicuro di volere cambiarla ora?</item>

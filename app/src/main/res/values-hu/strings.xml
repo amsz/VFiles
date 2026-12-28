@@ -437,8 +437,6 @@
     <string name="file_properties_checksum_compare_no_match">Nincs egyező ellenőrzőösszeg</string>
     <string name="storage_file_system_root_title">Gyökér</string>
     <string name="storage_internal_storage">Belső tárhely</string>
-    <string name="storage_list_title">Tároló</string>
-    <string name="storage_list_empty">Nincs tároló</string>
     <string name="storage_add_storage_title">Tároló hozzáadása</string>
     <string name="storage_add_storage_document_tree">Külső tároló</string>
     <string name="storage_add_storage_ftp_server">FTP-kiszolgáló</string>
@@ -695,10 +693,19 @@
         <item>Akkumulátortöltöttség alapján</item>
     </string-array>
     <string name="settings_black_night_mode">Fekete éjszakai mód</string>
+    <string name="settings_neutral_app_bar_title">Semleges fejléc</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>Ki</item>
+        <item>Nappali módban</item>
+        <item>Éjszakai módban</item>
+        <item>Mindig</item>
+    </string-array>
     <string name="settings_file_list_animation_title">Fájllista animáció</string>
     <string name="settings_double_back_to_exit_title">Kilépés a Vissza gomb kétszeri megnyomásával</string>
     <string name="settings_edge_to_edge_title">Teljes képernyős megjelenítés</string>
     <string name="settings_edge_to_edge_summary">A tartalom az állapotsor és a navigációs sáv mögé is görgethető</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">Meglátogatott almappák megtartása az útvonalban</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">A visszalépéskor elhagyott mappák az útvonalban maradnak</string>
     <string name="settings_file_name_ellipsize_title">Hosszú fájlnév megjelenítése</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Kipontozás az elején</item>
@@ -708,12 +715,14 @@
     </string-array>
     <string name="settings_behavior_title">Viselkedés</string>
     <string name="settings_default_directory_title">Alapértelmezett mappa</string>
-    <string name="settings_standard_directories_title">Szokásos mappák</string>
-    <string name="settings_standard_directories_summary_empty">A szokásos mappák nem engedélyezettek</string>
     <string name="settings_standard_directory_gallery_summary">Az eszközön lévő fotók és videók</string>
     <string name="settings_standard_directory_music_summary">Az eszközön lévő dalok</string>
     <string name="settings_bookmark_directories_title">Mappák könyvjelzőzése</string>
     <string name="settings_bookmark_directories_summary_empty">Nincsenek könyvjelzőzött mappák</string>
+    <string name="settings_sidebar_title">Oldalsáv</string>
+    <string name="settings_sidebar_summary_empty">Semmi sem jelenik meg</string>
+    <string name="settings_sidebar_preview">Előnézet</string>
+    <string name="settings_sidebar_add_storage_summary">Parancsikon tárhely vagy kiszolgáló hozzáadásához</string>
     <string name="settings_root_strategy_title">Root vagy Shizuku hozzáférési mód</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="one">%1$,d fájlművelet fut, és a root hozzáférési mód átváltása váratlan hibát okozhat. Biztos, hogy most módosítja?</item>

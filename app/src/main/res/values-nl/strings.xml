@@ -440,8 +440,6 @@
     <string name="file_properties_checksum_compare_no_match">Er zijn geen overeenkomsten gevonden</string>
     <string name="storage_file_system_root_title">Root</string>
     <string name="storage_internal_storage">Interne opslag</string>
-    <string name="storage_list_title">Opslag</string>
-    <string name="storage_list_empty">Geen opslag</string>
     <string name="storage_add_storage_title">Opslagmedium toevoegen</string>
     <string name="storage_add_storage_document_tree">Externe opslag</string>
     <string name="storage_add_storage_ftp_server">FTP-server</string>
@@ -699,10 +697,19 @@
         <item>Ingesteld door batterijbesparing</item>
     </string-array>
     <string name="settings_black_night_mode">Nachtmodus</string>
+    <string name="settings_neutral_app_bar_title">Neutrale kopbalk</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>Uit</item>
+        <item>In dagmodus</item>
+        <item>In nachtmodus</item>
+        <item>Altijd</item>
+    </string-array>
     <string name="settings_file_list_animation_title">Animatie tonen in bestandslijst</string>
     <string name="settings_double_back_to_exit_title">Twee keer op Terug drukken om af te sluiten</string>
     <string name="settings_edge_to_edge_title">Schermvullende weergave</string>
     <string name="settings_edge_to_edge_summary">Inhoud scrolt achter de status- en navigatiebalk</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">Bezochte submappen in het pad behouden</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">Mappen die u verlaat door omhoog te gaan, blijven in het pad</string>
     <string name="settings_file_name_ellipsize_title">Lange bestandsnamen tonen</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Ellips toevoegen aan begin van naam</item>
@@ -712,12 +719,14 @@
     </string-array>
     <string name="settings_behavior_title">Gedrag</string>
     <string name="settings_default_directory_title">Standaardmap</string>
-    <string name="settings_standard_directories_title">Standaardmappen</string>
-    <string name="settings_standard_directories_summary_empty">Geen standaardmappen ingesteld</string>
     <string name="settings_standard_directory_gallery_summary">Foto\'s en video\'s op het apparaat</string>
     <string name="settings_standard_directory_music_summary">Nummers op het apparaat</string>
     <string name="settings_bookmark_directories_title">Bladwijzermappen</string>
     <string name="settings_bookmark_directories_summary_empty">Geen bladwijzermappen</string>
+    <string name="settings_sidebar_title">Zijbalk</string>
+    <string name="settings_sidebar_summary_empty">Er wordt niets weergegeven</string>
+    <string name="settings_sidebar_preview">Voorbeeld</string>
+    <string name="settings_sidebar_add_storage_summary">Snelkoppeling om een opslag of server toe te voegen</string>
     <string name="settings_root_strategy_title">Root- of Shizuku-toegangsmodus</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="one">Er wordt %1$,d bestandshandeling uitgevoerd. Als je nu de root-toegangsmodus aanpast, dan kan er een onverwachte fout optreden. Weet je zeker dat je wilt doorgaan?</item>

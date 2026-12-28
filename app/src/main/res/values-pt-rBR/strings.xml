@@ -472,8 +472,6 @@
     <string name="file_properties_checksum_compare_no_match">Nenhuma soma de verificação correspondente</string>
     <string name="storage_file_system_root_title">Root</string>
     <string name="storage_internal_storage">Armazenamento interno</string>
-    <string name="storage_list_title">Armazenamento</string>
-    <string name="storage_list_empty">Nenhum armazenamento</string>
     <string name="storage_add_storage_title">Adicionar armazenamento</string>
     <string name="storage_add_storage_document_tree">Armazenamento externo</string>
     <string name="storage_add_storage_ftp_server">Servidor FTP</string>
@@ -735,10 +733,19 @@
         <item>Baseado na economia de bateria</item>
     </string-array>
     <string name="settings_black_night_mode">Modo noite escura</string>
+    <string name="settings_neutral_app_bar_title">Cabeçalho neutro</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>Desativado</item>
+        <item>No modo diurno</item>
+        <item>No modo noturno</item>
+        <item>Sempre</item>
+    </string-array>
     <string name="settings_file_list_animation_title">Animação da lista de arquivos</string>
     <string name="settings_double_back_to_exit_title">Pressionar voltar duas vezes para sair</string>
     <string name="settings_edge_to_edge_title">Exibição de ponta a ponta</string>
     <string name="settings_edge_to_edge_summary">O conteúdo rola por trás das barras de status e de navegação</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">Manter as subpastas visitadas no caminho</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">As pastas deixadas ao subir continuam no caminho</string>
     <string name="settings_file_name_ellipsize_title">Exibir nome de arquivo longo</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Elipsar o início</item>
@@ -748,12 +755,14 @@
     </string-array>
     <string name="settings_behavior_title">Comportamento</string>
     <string name="settings_default_directory_title">Pasta padrão</string>
-    <string name="settings_standard_directories_title">Pastas padrão</string>
-    <string name="settings_standard_directories_summary_empty">Nenhuma pasta padrão ativada</string>
     <string name="settings_standard_directory_gallery_summary">Fotos e vídeos do dispositivo</string>
     <string name="settings_standard_directory_music_summary">Músicas do dispositivo</string>
     <string name="settings_bookmark_directories_title">Pastas de favoritos</string>
     <string name="settings_bookmark_directories_summary_empty">Nenhuma pasta de favoritos</string>
+    <string name="settings_sidebar_title">Barra lateral</string>
+    <string name="settings_sidebar_summary_empty">Nada é exibido</string>
+    <string name="settings_sidebar_preview">Prévia</string>
+    <string name="settings_sidebar_add_storage_summary">Atalho para adicionar um armazenamento ou um servidor</string>
     <string name="settings_root_strategy_title">Modo de acesso root ou Shizuku</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="one">Você tem %1$,d operação de arquivo sendo executada e alterar o modo de acesso root agora pode resultar em erros inesperados. Tem certeza de que deseja alterar agora?</item>

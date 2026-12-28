@@ -436,8 +436,6 @@
     <string name="file_properties_checksum_compare_no_match">Vastaavaa tarkistussummaa ei löytynyt</string>
     <string name="storage_file_system_root_title">Root</string>
     <string name="storage_internal_storage">Sisäinen tallennustila</string>
-    <string name="storage_list_title">Tallennustila</string>
-    <string name="storage_list_empty">Ei tallennustilaa</string>
     <string name="storage_add_storage_title">Lisää tallennustila</string>
     <string name="storage_add_storage_document_tree">Ulkoinen tallennustila</string>
     <string name="storage_add_storage_ftp_server">FTP-palvelin</string>
@@ -641,10 +639,19 @@
         <item>Virransäästöön perustue</item>
     </string-array>
     <string name="settings_black_night_mode">Musta yöteema</string>
+    <string name="settings_neutral_app_bar_title">Neutraali yläpalkki</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>Pois</item>
+        <item>Päivätilassa</item>
+        <item>Yötilassa</item>
+        <item>Aina</item>
+    </string-array>
     <string name="settings_file_list_animation_title">Tiedostolistan anmiaatioita</string>
     <string name="settings_double_back_to_exit_title">Poistu painamalla takaisin kahdesti</string>
     <string name="settings_edge_to_edge_title">Reunasta reunaan -näkymä</string>
     <string name="settings_edge_to_edge_summary">Sisältö vierii tila- ja navigointipalkkien alle</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">Säilytä vieraillut alikansiot polussa</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">Ylöspäin palattaessa poistutut kansiot jäävät polkuun</string>
     <string name="settings_file_name_ellipsize_title">Näytä pitkä tiedostonimi</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Lyhennä alusta</item>
@@ -654,12 +661,14 @@
     </string-array>
     <string name="settings_behavior_title">Toiminta</string>
     <string name="settings_default_directory_title">Oletuskansio</string>
-    <string name="settings_standard_directories_title">Standardihakemistot</string>
-    <string name="settings_standard_directories_summary_empty">Standardihakemistoja ei ole otettu käyttöön</string>
     <string name="settings_standard_directory_gallery_summary">Laitteen kuvat ja videot</string>
     <string name="settings_standard_directory_music_summary">Laitteen kappaleet</string>
     <string name="settings_bookmark_directories_title">Kirjanmerkkikansiot</string>
     <string name="settings_bookmark_directories_summary_empty">Ei kirjanmerkkikansioita</string>
+    <string name="settings_sidebar_title">Sivupalkki</string>
+    <string name="settings_sidebar_summary_empty">Mitään ei näytetä</string>
+    <string name="settings_sidebar_preview">Esikatselu</string>
+    <string name="settings_sidebar_add_storage_summary">Pikakuvake tallennustilan tai palvelimen lisäämiseen</string>
     <string name="settings_root_strategy_title">Root- tai Shizuku-käyttöoikeus</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="one">%1$,d tiedostotoiminto on käynnissä ja root-käyttöoikeuden muuttaminen saattaa johtaa odottamattomaan virheeseen. Haluatko varmasti muuttaa asetusta nyt?</item>

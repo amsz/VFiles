@@ -440,8 +440,6 @@
     <string name="file_properties_checksum_compare_no_match">Δεν βρέθηκε άθροισμα ελέγχου που ταιριάζει</string>
     <string name="storage_file_system_root_title">Ρίζα</string>
     <string name="storage_internal_storage">Εσωτερικός χώρος αποθήκευσης</string>
-    <string name="storage_list_title">Χώρος αποθήκευσης</string>
-    <string name="storage_list_empty">Χωρίς χώρο αποθήκευσης</string>
     <string name="storage_add_storage_title">Προσθήκη χώρου αποθήκευσης</string>
     <string name="storage_add_storage_document_tree">Εξωτερικός χώρος αποθήκευσης</string>
     <string name="storage_add_storage_ftp_server">Διακομιστής FTP</string>
@@ -699,10 +697,19 @@
         <item>Βάσει εξοικονόμησης μπαταρίας</item>
     </string-array>
     <string name="settings_black_night_mode">Μαύρη νυχτερινή λειτουργία</string>
+    <string name="settings_neutral_app_bar_title">Ουδέτερη κεφαλίδα</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>Ανενεργό</item>
+        <item>Σε λειτουργία ημέρας</item>
+        <item>Σε νυχτερινή λειτουργία</item>
+        <item>Πάντα</item>
+    </string-array>
     <string name="settings_file_list_animation_title">Κινούμενη εικόνα λίστας αρχείων</string>
     <string name="settings_double_back_to_exit_title">Πατήστε Πίσω δύο φορές για έξοδο</string>
     <string name="settings_edge_to_edge_title">Προβολή από άκρη σε άκρη</string>
     <string name="settings_edge_to_edge_summary">Το περιεχόμενο κυλά πίσω από τις γραμμές κατάστασης και πλοήγησης</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">Διατήρηση των υποφακέλων που επισκεφθήκατε στη διαδρομή</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">Οι φάκελοι που αφήνονται κατά την επιστροφή μένουν στη διαδρομή</string>
     <string name="settings_file_name_ellipsize_title">Εμφάνιση μακροσκελούς ονόματος αρχείου</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Ελλειψομετρία στην αρχή</item>
@@ -712,12 +719,14 @@
     </string-array>
     <string name="settings_behavior_title">Συμπεριφορά</string>
     <string name="settings_default_directory_title">Προεπιλεγμένος φάκελος</string>
-    <string name="settings_standard_directories_title">Τυπικοί φάκελοι</string>
-    <string name="settings_standard_directories_summary_empty">Χωρίς ενεργούς τυπικούς φακέλους</string>
     <string name="settings_standard_directory_gallery_summary">Φωτογραφίες και βίντεο της συσκευής</string>
     <string name="settings_standard_directory_music_summary">Τραγούδια της συσκευής</string>
     <string name="settings_bookmark_directories_title">Φάκελοι σελιδοδείκτες</string>
     <string name="settings_bookmark_directories_summary_empty">Χωρίς φακέλους σελιδοδείκτες</string>
+    <string name="settings_sidebar_title">Πλευρική στήλη</string>
+    <string name="settings_sidebar_summary_empty">Δεν εμφανίζεται τίποτα</string>
+    <string name="settings_sidebar_preview">Προεπισκόπηση</string>
+    <string name="settings_sidebar_add_storage_summary">Συντόμευση για προσθήκη αποθηκευτικού χώρου ή διακομιστή</string>
     <string name="settings_root_strategy_title">Λειτουργία πρόσβασης ρίζας ή Shizuku</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="one">Έχετε %1$,d αρχείο σε εκτέλεση και αλλαγή της λειτουργίας πρόσβασης root μπορεί να προκαλέσει τώρα μη αναμενόμενο σφάλμα. Είστε βέβαιοι ότι θέλετε να την αλλάξετε;</item>

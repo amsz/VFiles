@@ -440,8 +440,6 @@
     <string name="file_properties_checksum_compare_no_match">Fant ingen samsvarende sjekksum</string>
     <string name="storage_file_system_root_title">Rot</string>
     <string name="storage_internal_storage">Internt lager</string>
-    <string name="storage_list_title">Lagring</string>
-    <string name="storage_list_empty">Ingen lagring</string>
     <string name="storage_add_storage_title">Legg til lagring</string>
     <string name="storage_add_storage_document_tree">Ekstern lagring</string>
     <string name="storage_add_storage_ftp_server">FTP-tjener</string>
@@ -699,10 +697,19 @@
         <item>Basert på batterisparing</item>
     </string-array>
     <string name="settings_black_night_mode">Svart nattmodus</string>
+    <string name="settings_neutral_app_bar_title">Nøytral topplinje</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>Av</item>
+        <item>I dagmodus</item>
+        <item>I nattmodus</item>
+        <item>Alltid</item>
+    </string-array>
     <string name="settings_file_list_animation_title">Animér fillisten</string>
     <string name="settings_double_back_to_exit_title">Trykk tilbake to ganger for å avslutte</string>
     <string name="settings_edge_to_edge_title">Kant-til-kant-visning</string>
     <string name="settings_edge_to_edge_summary">Innholdet rulles bak status- og navigasjonsfeltet</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">Behold besøkte undermapper i banen</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">Mapper du går ut av oppover blir værende i banen</string>
     <string name="settings_file_name_ellipsize_title">Visning av lange filnavn</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Ellipse i starten</item>
@@ -712,12 +719,14 @@
     </string-array>
     <string name="settings_behavior_title">Atferd</string>
     <string name="settings_default_directory_title">Startmappe</string>
-    <string name="settings_standard_directories_title">Standardmapper</string>
-    <string name="settings_standard_directories_summary_empty">Ingen standardmapper er aktivert</string>
     <string name="settings_standard_directory_gallery_summary">Bilder og videoer på enheten</string>
     <string name="settings_standard_directory_music_summary">Sanger på enheten</string>
     <string name="settings_bookmark_directories_title">Bokmerkede mapper</string>
     <string name="settings_bookmark_directories_summary_empty">Ingen bokmerkede mapper</string>
+    <string name="settings_sidebar_title">Sidepanel</string>
+    <string name="settings_sidebar_summary_empty">Ingenting vises</string>
+    <string name="settings_sidebar_preview">Forhåndsvisning</string>
+    <string name="settings_sidebar_add_storage_summary">Snarvei for å legge til lagring eller en server</string>
     <string name="settings_root_strategy_title">Tilgang som rot eller via Shizuku</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="one">Du kjører %1$,d filoperasjon; å endre tilgangsmodusen nå kan føre til uventede feil. Er du sikker på at du vil endre den nå?</item>

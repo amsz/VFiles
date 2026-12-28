@@ -43,6 +43,7 @@ import me.zhanghai.android.files.provider.ftp.client.Protocol
 import me.zhanghai.android.files.provider.sftp.client.PasswordAuthentication
 import me.zhanghai.android.files.provider.webdav.client.AccessTokenAuthentication
 import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.settings.SidebarDestination
 import me.zhanghai.android.files.test.AppProviderRule
 import me.zhanghai.android.files.test.DestinationTestActivity
 import me.zhanghai.android.files.theme.night.NightMode
@@ -267,7 +268,7 @@ class EditServerScreensTest {
 
     @Test
     fun smbServerAddedFromLanServerListClosesIt() {
-        val scenario = launch(StorageListDestination)
+        val scenario = launch(SidebarDestination)
         composeTestRule.onNodeWithContentDescription("Add storage").performClick()
         composeTestRule.onNodeWithText("SMB server").performClick()
         composeTestRule.onNodeWithText("Add manually").performClick()

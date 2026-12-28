@@ -69,7 +69,8 @@ import me.zhanghai.android.files.util.startActivitySafe
  * [focusCheckedItemRequest] above 0 moves the D-pad focus to the item of the current folder, or the
  * first item, like when the drawer opens. While it isn't [isShown] on a D-pad, it's kept scrolled
  * to where focusing that item would scroll it, so that it opens there without scrolling. On a
- * touch screen, it opens where it was left, at the top at first.
+ * touch screen, it opens where it was left, at the top at first. While [isReadOnly], like for a
+ * preview, its items can't be clicked or focused.
  */
 // For LocalBringIntoViewSpec.
 @OptIn(ExperimentalFoundationApi::class)
@@ -84,7 +85,8 @@ fun NavigationDrawerContent(
     isShown: Boolean,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
-    contentPadding: PaddingValues = PaddingValues()
+    contentPadding: PaddingValues = PaddingValues(),
+    isReadOnly: Boolean = false
 ) {
     val context = LocalContext.current
     val navigator = LocalNavigator.current
@@ -202,6 +204,7 @@ fun NavigationDrawerContent(
                     isCompactMode = isCompactMode,
                     listener = listener,
                     subtitleKey = subtitleKey,
+                    isReadOnly = isReadOnly,
                     modifier = if (index == focusedIndex) {
                         Modifier.focusRequester(checkedItemFocusRequester)
                     } else {
@@ -221,6 +224,7 @@ private fun NavigationItemRow(
     isCompactMode: Boolean,
     listener: NavigationItem.Listener,
     subtitleKey: Any?,
+    isReadOnly: Boolean,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -230,7 +234,7 @@ private fun NavigationItemRow(
     val colorScheme = MaterialTheme.colorScheme
     val appColors = LocalAppColors.current
     val contentColor = when {
-        isChecked -> appColors.onAppBar
+        isChecked -> appColors.onAccent
         item.isHeader -> colorScheme.onSurfaceVariant
         else -> colorScheme.onSurface
     }
@@ -241,7 +245,7 @@ private fun NavigationItemRow(
             .heightIn(min = if (isCompactMode) 44.dp else 56.dp)
             .clip(CircleShape)
             .then(
-                if (item.isHeader) {
+                if (item.isHeader || isReadOnly) {
                     Modifier
                 } else {
                     Modifier.combinedClickable(
@@ -251,8 +255,8 @@ private fun NavigationItemRow(
                 }
             ),
         shape = CircleShape,
-        // The current item has the color of the app bar.
-        color = if (isChecked) appColors.appBarContainer else Color.Transparent,
+        // The current item has the accent color.
+        color = if (isChecked) appColors.accent else Color.Transparent,
         contentColor = contentColor
     ) {
         Row(
@@ -269,9 +273,9 @@ private fun NavigationItemRow(
                 painter = painterResource(item.iconRes),
                 contentDescription = null,
                 modifier = Modifier.size(24.dp),
-                // On the app bar color, the icon takes the variant for its background.
+                // On the accent color, the icon takes the variant for its background.
                 tint = item.iconColor?.getColor(
-                    if (isChecked) appColors.onAppBar.luminance() > 0.5f else appColors.isDark
+                    if (isChecked) appColors.onAccent.luminance() > 0.5f else appColors.isDark
                 )
                     ?: if (isChecked) contentColor else colorScheme.onSurfaceVariant
             )
@@ -303,3 +307,6 @@ private fun NavigationItemRow(
         }
     }
 }
+
+/** The width of the drawer, as long as the screen is wide enough. */
+val NAVIGATION_DRAWER_WIDTH = 320.dp

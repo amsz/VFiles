@@ -440,8 +440,6 @@
     <string name="file_properties_checksum_compare_no_match">No s\'ha trobat cap suma de verificació coincident</string>
     <string name="storage_file_system_root_title">Arrel</string>
     <string name="storage_internal_storage">Emmagatzematge intern</string>
-    <string name="storage_list_title">Emmagatzematge</string>
-    <string name="storage_list_empty">Sense emmagatzematge</string>
     <string name="storage_add_storage_title">Afegeix l\'emmagatzematge</string>
     <string name="storage_add_storage_document_tree">Emmagatzematge extern</string>
     <string name="storage_add_storage_ftp_server">Servidor FTP</string>
@@ -699,10 +697,19 @@
         <item>Basat en l\'estalvi de bateria</item>
     </string-array>
     <string name="settings_black_night_mode">Mode nocturn negre</string>
+    <string name="settings_neutral_app_bar_title">Capçalera neutra</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>Desactivat</item>
+        <item>En mode de dia</item>
+        <item>En mode nocturn</item>
+        <item>Sempre</item>
+    </string-array>
     <string name="settings_file_list_animation_title">Animació de la llista de fitxers</string>
     <string name="settings_double_back_to_exit_title">Prem Enrere dues vegades per sortir</string>
     <string name="settings_edge_to_edge_title">Pantalla de vora a vora</string>
     <string name="settings_edge_to_edge_summary">El contingut es desplaça per sota de les barres d\'estat i de navegació</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">Mantén les subcarpetes visitades al camí</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">Les carpetes deixades en pujar es queden al camí</string>
     <string name="settings_file_name_ellipsize_title">Mostra el nom de fitxer llarg</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Escurça el principi</item>
@@ -712,12 +719,14 @@
     </string-array>
     <string name="settings_behavior_title">Comportament</string>
     <string name="settings_default_directory_title">Carpeta predeterminada</string>
-    <string name="settings_standard_directories_title">Carpetes estàndard</string>
-    <string name="settings_standard_directories_summary_empty">No hi ha cap carpeta estàndard activada</string>
     <string name="settings_standard_directory_gallery_summary">Fotos i vídeos del dispositiu</string>
     <string name="settings_standard_directory_music_summary">Cançons del dispositiu</string>
     <string name="settings_bookmark_directories_title">Carpetes de marcadors</string>
     <string name="settings_bookmark_directories_summary_empty">No hi ha cap carpeta de marcadors</string>
+    <string name="settings_sidebar_title">Barra lateral</string>
+    <string name="settings_sidebar_summary_empty">No es mostra res</string>
+    <string name="settings_sidebar_preview">Previsualització</string>
+    <string name="settings_sidebar_add_storage_summary">Drecera per afegir un emmagatzematge o un servidor</string>
     <string name="settings_root_strategy_title">Mode d\'accés root o Shizuku</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="one">Hi ha %1$,d operació de fitxer executant-se ara mateix. Canviar el mode d\'accés root podria provocar un error inesperat. Esteu segur que voleu canviar-lo ara?</item>

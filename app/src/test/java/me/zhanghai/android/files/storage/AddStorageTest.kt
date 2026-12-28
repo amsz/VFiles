@@ -29,6 +29,7 @@ import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.Destination
 import me.zhanghai.android.files.file.ExternalStorageUri
 import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.settings.SidebarDestination
 import me.zhanghai.android.files.test.AppProviderRule
 import me.zhanghai.android.files.test.DestinationTestActivity
 import me.zhanghai.android.files.theme.night.NightMode
@@ -64,7 +65,7 @@ class AddStorageTest {
 
     @Test
     fun addStorageDialogOpensChosenType() {
-        val scenario = launch(StorageListDestination)
+        val scenario = launch(SidebarDestination)
         composeTestRule.onNodeWithContentDescription("Add storage").performClick()
         composeTestRule.onNodeWithText("Android/data").assertIsDisplayed()
         composeTestRule.onNodeWithText("External storage").assertIsDisplayed()

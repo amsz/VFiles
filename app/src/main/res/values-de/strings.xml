@@ -440,8 +440,6 @@
     <string name="file_properties_checksum_compare_no_match">Keine passende Prüfsumme gefunden</string>
     <string name="storage_file_system_root_title">Wurzel</string>
     <string name="storage_internal_storage">Interner Speicher</string>
-    <string name="storage_list_title">Speicher</string>
-    <string name="storage_list_empty">Kein Speicher</string>
     <string name="storage_add_storage_title">Speicher hinzufügen</string>
     <string name="storage_add_storage_document_tree">Externer Speicher</string>
     <string name="storage_add_storage_ftp_server">FTP-Server</string>
@@ -699,10 +697,19 @@
         <item>Basierend auf dem Batteriesparmodus</item>
     </string-array>
     <string name="settings_black_night_mode">Schwarzer Nachtmodus</string>
+    <string name="settings_neutral_app_bar_title">Neutrale Kopfleiste</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>Aus</item>
+        <item>Im Tagmodus</item>
+        <item>Im Nachtmodus</item>
+        <item>Immer</item>
+    </string-array>
     <string name="settings_file_list_animation_title">Dateiliste animieren</string>
     <string name="settings_double_back_to_exit_title">Zum Beenden zweimal „Zurück“ drücken</string>
     <string name="settings_edge_to_edge_title">Randlose Anzeige</string>
     <string name="settings_edge_to_edge_summary">Inhalte scrollen hinter Status- und Navigationsleiste</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">Besuchte Unterordner im Pfad behalten</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">Beim Zurückgehen verlassene Ordner bleiben im Pfad</string>
     <string name="settings_file_name_ellipsize_title">Langen Dateinamen anzeigen</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Den Anfang kürzen</item>
@@ -712,12 +719,14 @@
     </string-array>
     <string name="settings_behavior_title">Verhalten</string>
     <string name="settings_default_directory_title">Startordner</string>
-    <string name="settings_standard_directories_title">Standardordner</string>
-    <string name="settings_standard_directories_summary_empty">Keine Standardordner aktiviert</string>
     <string name="settings_standard_directory_gallery_summary">Fotos und Videos des Geräts</string>
     <string name="settings_standard_directory_music_summary">Titel des Geräts</string>
     <string name="settings_bookmark_directories_title">Lesezeichenordner</string>
     <string name="settings_bookmark_directories_summary_empty">Keine Lesezeichenordner</string>
+    <string name="settings_sidebar_title">Seitenleiste</string>
+    <string name="settings_sidebar_summary_empty">Nichts wird angezeigt</string>
+    <string name="settings_sidebar_preview">Vorschau</string>
+    <string name="settings_sidebar_add_storage_summary">Verknüpfung zum Hinzufügen eines Speichers oder Servers</string>
     <string name="settings_root_strategy_title">Root- oder Shizuku-Zugriffsmodus</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="one">Es läuft gerade %1$,d Dateioperation. Ändern des Zugriffsmodus könnte unerwartete Fehler hervorrufen. Zugriffsmodus dennoch ändern?</item>

@@ -39,11 +39,11 @@ import me.zhanghai.android.files.filelist.FileListActivity
 import me.zhanghai.android.files.filelist.OpenApkDefaultAction
 import me.zhanghai.android.files.filelist.toUserFriendlyString
 import me.zhanghai.android.files.navigation.NavigationRootMap
-import me.zhanghai.android.files.navigation.StandardDirectories
+import me.zhanghai.android.files.navigation.SidebarEntries
 import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.provider.root.RootStrategy
+import me.zhanghai.android.files.theme.NeutralAppBar
 import me.zhanghai.android.files.util.showToast
-import me.zhanghai.android.files.storage.StorageListDestination
 import me.zhanghai.android.files.theme.custom.LauncherIconPreferences
 import me.zhanghai.android.files.theme.custom.ThemeColorPreference
 import me.zhanghai.android.files.theme.night.NightMode
@@ -90,6 +90,7 @@ private fun SettingsScreen() {
                 Settings.BLACK_NIGHT_MODE, stringResource(R.string.settings_black_night_mode),
                 icon = painterResource(R.drawable.dark_mode_icon_white_24dp)
             )
+            NeutralAppBarPreference()
             SettingSwitchPreference(
                 Settings.FILE_LIST_ANIMATION,
                 stringResource(R.string.settings_file_list_animation_title),
@@ -106,6 +107,12 @@ private fun SettingsScreen() {
                 icon = painterResource(R.drawable.view_list_icon_control_normal_24dp)
             )
             FileNameEllipsizePreference()
+            SettingSwitchPreference(
+                Settings.BREADCRUMB_KEEP_VISITED_SUBDIRECTORIES,
+                stringResource(R.string.settings_breadcrumb_keep_visited_subdirectories_title),
+                stringResource(R.string.settings_breadcrumb_keep_visited_subdirectories_summary),
+                icon = painterResource(R.drawable.subdirectory_icon_white_24dp)
+            )
             PreferenceCategory(stringResource(R.string.settings_behavior_title))
             PathPreference(
                 Settings.FILE_LIST_DEFAULT_DIRECTORY,
@@ -123,8 +130,7 @@ private fun SettingsScreen() {
                 stringResource(R.string.settings_enable_trash_summary),
                 icon = painterResource(R.drawable.delete_icon_control_normal_24dp)
             )
-            StoragesPreference()
-            StandardDirectoriesPreference()
+            SidebarPreference()
             BookmarkDirectoriesPreference()
             DefaultAppsPreference()
             SystemFilePickerPreference()
@@ -167,6 +173,20 @@ private fun NightModePreference() {
     )
 }
 
+@Composable
+private fun NeutralAppBarPreference() {
+    val neutralAppBar by Settings.NEUTRAL_APP_BAR.flow.collectAsState()
+    val entries = stringArrayResource(R.array.settings_neutral_app_bar_entries)
+    BottomSheetListPreference(
+        title = stringResource(R.string.settings_neutral_app_bar_title),
+        icon = painterResource(R.drawable.app_bar_icon_white_24dp),
+        entries = NeutralAppBar.entries,
+        entryLabel = { entries[it.ordinal] },
+        value = neutralAppBar,
+        onValueChange = { Settings.NEUTRAL_APP_BAR.putValue(it) }
+    )
+}
+
 // TextUtils.TruncateAt also has a hidden value at runtime, which isn't offered.
 private val FILE_NAME_ELLIPSIZE_ENTRIES = listOf(
     TextUtils.TruncateAt.START, TextUtils.TruncateAt.MIDDLE, TextUtils.TruncateAt.END,
@@ -188,33 +208,19 @@ private fun FileNameEllipsizePreference() {
 }
 
 @Composable
-private fun StoragesPreference() {
+private fun SidebarPreference() {
     val context = LocalContext.current
     val navigator = LocalNavigator.current
-    val storages by Settings.STORAGES.flow.collectAsState()
-    val names = storages.filter { it.isVisible }.map { it.getName(context) }
+    val sidebarEntries by SidebarEntries.flow.collectAsState()
+    val names = remember(sidebarEntries, context) {
+        sidebarEntries.filter { it.isShown }.map { it.getName(context) }
+    }
     Preference(
-        title = stringResource(R.string.settings_storages_title),
-        icon = painterResource(R.drawable.sd_card_icon_white_24dp),
-        summary = names.formatListOr(stringResource(R.string.settings_storages_summary_empty)),
+        title = stringResource(R.string.settings_sidebar_title),
+        icon = painterResource(R.drawable.sidebar_icon_white_24dp),
+        summary = names.formatListOr(stringResource(R.string.settings_sidebar_summary_empty)),
         summaryMaxLines = 2,
-        onClick = { navigator.navigate(StorageListDestination) }
-    )
-}
-
-@Composable
-private fun StandardDirectoriesPreference() {
-    val context = LocalContext.current
-    val navigator = LocalNavigator.current
-    val standardDirectories by StandardDirectories.flow.collectAsState()
-    val titles = standardDirectories.filter { it.isEnabled }.map { it.getTitle(context) }
-    Preference(
-        title = stringResource(R.string.settings_standard_directories_title),
-        icon = painterResource(R.drawable.folder_icon_control_normal_24dp),
-        summary = titles.formatListOr(
-            stringResource(R.string.settings_standard_directories_summary_empty)
-        ),
-        onClick = { navigator.navigate(StandardDirectoryListDestination) }
+        onClick = { navigator.navigate(SidebarDestination) }
     )
 }
 
@@ -232,7 +238,7 @@ private fun BookmarkDirectoriesPreference() {
     )
 }
 
-private fun List<String>.formatListOr(emptySummary: String): String =
+internal fun List<String>.formatListOr(emptySummary: String): String =
     if (isNotEmpty()) ListFormatter.getInstance().format(this) else emptySummary
 
 @Composable

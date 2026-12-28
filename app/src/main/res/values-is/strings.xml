@@ -442,8 +442,6 @@
     <string name="file_properties_checksum_compare_no_match">Engin samsvarandi gátsumma fannst</string>
     <string name="storage_file_system_root_title">Rót</string>
     <string name="storage_internal_storage">Innri geymsla</string>
-    <string name="storage_list_title">Geymslurými</string>
-    <string name="storage_list_empty">Ekkert geymslurými</string>
     <string name="storage_add_storage_title">Bæta við geymslurými</string>
     <string name="storage_add_storage_document_tree">Ytra geymslurými</string>
     <string name="storage_add_storage_ftp_server">FTP-netþjónn</string>
@@ -701,10 +699,19 @@
         <item>Byggt á rafhlöðusparnaði</item>
     </string-array>
     <string name="settings_black_night_mode">Svartur næturhamur</string>
+    <string name="settings_neutral_app_bar_title">Hlutlaus haus</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>Af</item>
+        <item>Í dagsham</item>
+        <item>Í næturham</item>
+        <item>Alltaf</item>
+    </string-array>
     <string name="settings_file_list_animation_title">Hreyfa skráalista</string>
     <string name="settings_double_back_to_exit_title">Ýta tvisvar á Til baka til að hætta</string>
     <string name="settings_edge_to_edge_title">Birting út að jöðrum</string>
     <string name="settings_edge_to_edge_summary">Efni flettist á bak við stöðu- og leiðsagnarstikur</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">Halda heimsóttum undirmöppum í slóðinni</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">Möppur sem farið er úr upp á við haldast í slóðinni</string>
     <string name="settings_file_name_ellipsize_title">Birta löng skráaheiti</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Setja úrfellingarpunkta í byrjun</item>
@@ -714,12 +721,14 @@
     </string-array>
     <string name="settings_behavior_title">Hegðun</string>
     <string name="settings_default_directory_title">Sjálfgefin mappa</string>
-    <string name="settings_standard_directories_title">Staðlaðar möppur</string>
-    <string name="settings_standard_directories_summary_empty">Engar staðlaðar möppur virkjaðar</string>
     <string name="settings_standard_directory_gallery_summary">Ljósmyndir og myndskeið tækisins</string>
     <string name="settings_standard_directory_music_summary">Lög tækisins</string>
     <string name="settings_bookmark_directories_title">Bókamerkjamöppur</string>
     <string name="settings_bookmark_directories_summary_empty">Engar bókamerkjamöppur</string>
+    <string name="settings_sidebar_title">Hliðarstika</string>
+    <string name="settings_sidebar_summary_empty">Ekkert er sýnt</string>
+    <string name="settings_sidebar_preview">Forskoðun</string>
+    <string name="settings_sidebar_add_storage_summary">Flýtileið til að bæta við geymslu eða þjóni</string>
     <string name="settings_root_strategy_title">Hamur kerfisstjóra- eða Shizuku-aðgangs</string>
     <plurals name="settings_root_strategy_message_format">
         <item quantity="one">Þú ert með %1$,d skráaaðgerð í gangi, ef skipt er núna yfir í rótaraðgangsham getur það valdið óvæntum villum. Ertu viss um að þú viljir skipta núna?</item>

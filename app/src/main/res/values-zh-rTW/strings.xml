@@ -408,8 +408,6 @@
 
     <string name="storage_file_system_root_title">根目錄</string>
     <string name="storage_internal_storage">內部儲存空間</string>
-    <string name="storage_list_title">儲存空間</string>
-    <string name="storage_list_empty">無儲存空間</string>
     <string name="storage_add_storage_title">新增儲存空間</string>
     <string name="storage_add_storage_document_tree">外部儲存空間</string>
     <string name="storage_add_storage_ftp_server">FTP 伺服器</string>
@@ -665,10 +663,19 @@
         <item>基於省電模式</item>
     </string-array>
     <string name="settings_black_night_mode">黑色夜間模式</string>
+    <string name="settings_neutral_app_bar_title">中性標題列</string>
+    <string-array name="settings_neutral_app_bar_entries">
+        <item>關閉</item>
+        <item>日間模式下</item>
+        <item>夜間模式下</item>
+        <item>一律</item>
+    </string-array>
     <string name="settings_file_list_animation_title">檔案列表動畫</string>
     <string name="settings_double_back_to_exit_title">按兩次返回鍵退出</string>
     <string name="settings_edge_to_edge_title">邊到邊顯示</string>
     <string name="settings_edge_to_edge_summary">內容會在狀態列和導覽列後方捲動</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_title">在路徑中保留造訪過的子資料夾</string>
+    <string name="settings_breadcrumb_keep_visited_subdirectories_summary">返回上層時離開的資料夾仍保留在路徑中</string>
     <string name="settings_file_name_ellipsize_title">顯示長檔案名稱</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>省略開頭</item>
@@ -678,12 +685,14 @@
     </string-array>
     <string name="settings_behavior_title">行為</string>
     <string name="settings_default_directory_title">預設資料夾</string>
-    <string name="settings_standard_directories_title">標準資料夾</string>
-    <string name="settings_standard_directories_summary_empty">未啟用標準資料夾</string>
     <string name="settings_standard_directory_gallery_summary">裝置上的相片和影片</string>
     <string name="settings_standard_directory_music_summary">裝置上的歌曲</string>
     <string name="settings_bookmark_directories_title">書籤資料夾</string>
     <string name="settings_bookmark_directories_summary_empty">無書籤資料夾</string>
+    <string name="settings_sidebar_title">側邊欄</string>
+    <string name="settings_sidebar_summary_empty">未顯示任何內容</string>
+    <string name="settings_sidebar_preview">預覽</string>
+    <string name="settings_sidebar_add_storage_summary">新增儲存空間或伺服器的捷徑</string>
     <string name="settings_root_strategy_title">Root 或 Shizuku 存取模式</string>
     <string-array name="settings_root_strategy_entries">
         <item>僅普通存取</item>
