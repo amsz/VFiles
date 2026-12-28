@@ -48,6 +48,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -150,6 +151,9 @@ fun VideoEditorScreen(
     var isScrubbingTrim by remember { mutableStateOf(false) }
     var lastMovedTrimEnd by remember { mutableStateOf(false) }
     var lastScrubSeekRealtimeMs by remember { mutableLongStateOf(0L) }
+    var isScrubbingPreview by remember { mutableStateOf(false) }
+    var previewScrubPositionMs by remember { mutableLongStateOf(0L) }
+    var lastPreviewSeekRealtimeMs by remember { mutableLongStateOf(0L) }
 
     // Rotate & Flip state
     var rotateFlip by remember { mutableStateOf(VideoRotateFlipSpec()) }
@@ -222,10 +226,12 @@ fun VideoEditorScreen(
     }
 
     // Keep playhead updated and loop inside [trimStartMs, trimEndMs] only while actively playing.
-    LaunchedEffect(player, selectedTab, trimStartMs, trimEndMs, isScrubbingTrim) {
+    LaunchedEffect(player, selectedTab, trimStartMs, trimEndMs, isScrubbingTrim, isScrubbingPreview) {
         while (true) {
             val pos = player.currentPosition.coerceAtLeast(0L)
-            currentPositionMs = pos
+            if (!isScrubbingPreview) {
+                currentPositionMs = pos
+            }
             if (selectedTab == VideoEditTab.TRIM && !isScrubbingTrim && player.isPlaying && trimEndMs > trimStartMs) {
                 if (pos >= trimEndMs || pos < trimStartMs - 100L) {
                     player.seekTo(trimStartMs)
@@ -322,7 +328,10 @@ fun VideoEditorScreen(
                 VideoEditTab.entries.forEach { tab ->
                     NavigationBarItem(
                         selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
+                        onClick = {
+                            isScrubbingPreview = false
+                            selectedTab = tab
+                        },
                         icon = {
                             Icon(
                                 painter = painterResource(tab.iconRes),
@@ -349,7 +358,7 @@ fun VideoEditorScreen(
                 cropRect = cropRect,
                 cropPreset = cropPreset,
                 isPlaying = isPlaying,
-                isScrubbing = isScrubbingTrim,
+                isScrubbing = isScrubbingTrim || isScrubbingPreview,
                 onCropRectChange = { cropRect = it },
                 onTogglePlay = {
                     if (player.isPlaying) {
@@ -385,6 +394,34 @@ fun VideoEditorScreen(
                             onDirectoryChange = { picked ->
                                 remoteExportDir = picked
                                 Settings.REMOTE_VIDEO_EXPORT_DIRECTORY.putValue(picked)
+                            }
+                        )
+                    }
+                    if ((selectedTab == VideoEditTab.ROTATE_FLIP || selectedTab == VideoEditTab.CROP) &&
+                        durationMs > 0L
+                    ) {
+                        PreviewSeekBar(
+                            positionMs = if (isScrubbingPreview) previewScrubPositionMs else currentPositionMs,
+                            durationMs = durationMs,
+                            onSeekChange = { targetMs ->
+                                isScrubbingPreview = true
+                                previewScrubPositionMs = targetMs
+                                if (player.playWhenReady) {
+                                    player.pause()
+                                }
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                if (now - lastPreviewSeekRealtimeMs >= 60L) {
+                                    lastPreviewSeekRealtimeMs = now
+                                    player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                                    player.seekTo(targetMs)
+                                }
+                            },
+                            onSeekFinished = {
+                                isScrubbingPreview = false
+                                currentPositionMs = previewScrubPositionMs
+                                player.pause()
+                                player.setSeekParameters(SeekParameters.EXACT)
+                                player.seekTo(previewScrubPositionMs)
                             }
                         )
                     }
@@ -857,6 +894,45 @@ private fun TrimNudgeButtonGroup(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun PreviewSeekBar(
+    positionMs: Long,
+    durationMs: Long,
+    onSeekChange: (Long) -> Unit,
+    onSeekFinished: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val safeDuration = durationMs.coerceAtLeast(1L)
+    val clampedPos = positionMs.coerceIn(0L, safeDuration)
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = VideoEditGeometry.formatDurationMs(clampedPos),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Slider(
+            value = clampedPos.toFloat(),
+            onValueChange = { raw ->
+                onSeekChange(raw.toLong().coerceIn(0L, safeDuration))
+            },
+            onValueChangeFinished = onSeekFinished,
+            valueRange = 0f..safeDuration.toFloat(),
+            modifier = Modifier
+                .weight(1f)
+                .height(32.dp)
+        )
+        Text(
+            text = VideoEditGeometry.formatDurationMs(safeDuration),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
