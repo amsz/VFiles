@@ -921,7 +921,7 @@
     <string name="file_job_starting_notification_title">正在准备任务…</string>
     <string name="video_edit_result_success_title">视频导出完成</string>
     <string name="video_edit_result_failed_format">%1$s：%2$s</string>
-    <string name="file_list_select_action_batch_rename">重命名</string>
+    <string name="file_list_select_action_batch_rename">批量重命名</string>
     <string name="batch_rename_title">批量重命名</string>
     <string name="batch_rename_mode_find_replace">查找替换</string>
     <string name="batch_rename_mode_prefix_suffix">前缀 / 后缀</string>
