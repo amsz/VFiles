@@ -323,7 +323,7 @@ private fun SelectionActions(
         }
         if (canBatchRename) {
             MenuItem(
-                R.drawable.rename_icon_control_normal_24dp,
+                R.drawable.batch_rename_icon_control_normal_24dp,
                 stringResource(R.string.file_list_select_action_batch_rename)
             ) {
                 dismiss()
