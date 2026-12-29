@@ -74,6 +74,56 @@ object VideoMediaInspector {
         return if (pathSize > 0L) meta.copy(fileSizeBytes = pathSize) else meta
     }
 
+    /**
+     * Inspects video metadata and extracts a representative thumbnail using a single
+     * [MediaMetadataRetriever] session so callers like [VideoMergeScreen] avoid initializing
+     * two separate cross-process retriever instances per clip.
+     */
+    fun inspectWithThumbnail(
+        context: Context,
+        path: Path,
+        maxSizePx: Int = 160
+    ): Pair<VideoMetadata, Bitmap?> {
+        if (path.isLinuxPath) {
+            val file = path.toFile()
+            val retriever = MediaMetadataRetriever()
+            val (base, thumbnail) = try {
+                retriever.setDataSource(file.absolutePath)
+                val meta = readRetrieverMetadata(retriever)
+                val thumb = runCatching {
+                    extractFirstFrame(retriever, maxSizePx)
+                }.getOrNull()
+                meta to thumb
+            } finally {
+                runCatching { retriever.release() }
+            }
+            return finalizeFileMetadata(file, base) to thumbnail
+        }
+        val uri = path.fileProviderUri
+        val retriever = MediaMetadataRetriever()
+        val (base, thumbnail) = try {
+            setRetrieverDataSource(retriever, context, uri)
+            val meta = readRetrieverMetadata(retriever)
+            val thumb = runCatching {
+                extractFirstFrame(retriever, maxSizePx)
+            }.getOrNull()
+            meta to thumb
+        } finally {
+            runCatching { retriever.release() }
+        }
+        val sizeBytes = queryUriFileSize(context, uri)
+        var meta = enrichWithExtractor(base.copy(fileSizeBytes = sizeBytes)) { extractor ->
+            extractor.setDataSource(context, uri, null)
+        }
+        if (meta.fileSizeBytes <= 0L) {
+            val pathSize = runCatching { Files.size(path) }.getOrDefault(0L).coerceAtLeast(0L)
+            if (pathSize > 0L) {
+                meta = meta.copy(fileSizeBytes = pathSize)
+            }
+        }
+        return meta to thumbnail
+    }
+
     fun inspect(file: File): VideoMetadata {
         val retriever = MediaMetadataRetriever()
         val base = try {
@@ -82,7 +132,10 @@ object VideoMediaInspector {
         } finally {
             runCatching { retriever.release() }
         }
+        return finalizeFileMetadata(file, base)
+    }
 
+    private fun finalizeFileMetadata(file: File, base: VideoMetadata): VideoMetadata {
         var meta = enrichWithExtractor(
             base.copy(fileSizeBytes = file.length().coerceAtLeast(0L))
         ) { extractor ->
@@ -106,47 +159,11 @@ object VideoMediaInspector {
         val extractor = MediaExtractor()
         return try {
             setSource(extractor)
-            var width = base.rawWidth
-            var height = base.rawHeight
-            var rotation = base.rotationDegrees
-            var fps = base.frameRate
-            var hasAudio = base.hasAudio
-            var sar = base.pixelWidthHeightRatio
+            val formats = ArrayList<MediaFormat>(extractor.trackCount)
             for (i in 0 until extractor.trackCount) {
-                val format = extractor.getTrackFormat(i)
-                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
-                if (mime.startsWith("video/")) {
-                    if (width <= 0 && format.containsKey(MediaFormat.KEY_WIDTH)) {
-                        width = runCatching { format.getInteger(MediaFormat.KEY_WIDTH) }.getOrDefault(0)
-                    }
-                    if (height <= 0 && format.containsKey(MediaFormat.KEY_HEIGHT)) {
-                        height = runCatching { format.getInteger(MediaFormat.KEY_HEIGHT) }.getOrDefault(0)
-                    }
-                    if (rotation == 0 && format.containsKey(MediaFormat.KEY_ROTATION)) {
-                        rotation = runCatching {
-                            ((format.getInteger(MediaFormat.KEY_ROTATION) % 360) + 360) % 360
-                        }.getOrDefault(0)
-                    }
-                    val extractedFps = extractFrameRate(format)
-                    if (extractedFps > 0f && fps <= 0f) {
-                        fps = extractedFps
-                    }
-                    val extractedSar = extractPixelWidthHeightRatio(format)
-                    if (abs(extractedSar - 1f) > Mp4VideoAspectInfo.SAR_EPSILON) {
-                        sar = extractedSar
-                    }
-                } else if (mime.startsWith("audio/")) {
-                    hasAudio = true
-                }
+                formats.add(extractor.getTrackFormat(i))
             }
-            base.copy(
-                rawWidth = width,
-                rawHeight = height,
-                rotationDegrees = rotation,
-                frameRate = if (fps > 0f) fps else 30f,
-                hasAudio = hasAudio,
-                pixelWidthHeightRatio = sar
-            )
+            applyExtractorTrackFormats(base, formats)
         } catch (_: Exception) {
             base.copy(frameRate = if (base.frameRate > 0f) base.frameRate else 30f)
         } finally {
@@ -154,22 +171,71 @@ object VideoMediaInspector {
         }
     }
 
+    internal fun applyExtractorTrackFormats(
+        base: VideoMetadata,
+        formats: Iterable<MediaFormat>
+    ): VideoMetadata {
+        var width = base.rawWidth
+        var height = base.rawHeight
+        var rotation = base.rotationDegrees
+        var fps = base.frameRate
+        var hasAudio = base.hasAudio
+        var sar = base.pixelWidthHeightRatio
+        for (format in formats) {
+            val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+            if (mime.startsWith("video/")) {
+                if (width <= 0 && format.containsKey(MediaFormat.KEY_WIDTH)) {
+                    width = runCatching { format.getInteger(MediaFormat.KEY_WIDTH) }.getOrDefault(0)
+                }
+                if (height <= 0 && format.containsKey(MediaFormat.KEY_HEIGHT)) {
+                    height = runCatching { format.getInteger(MediaFormat.KEY_HEIGHT) }.getOrDefault(0)
+                }
+                if (rotation == 0 && format.containsKey(MediaFormat.KEY_ROTATION)) {
+                    rotation = runCatching {
+                        ((format.getInteger(MediaFormat.KEY_ROTATION) % 360) + 360) % 360
+                    }.getOrDefault(0)
+                }
+                val extractedFps = extractFrameRate(format)
+                if (extractedFps > 0f && fps <= 0f) {
+                    fps = extractedFps
+                }
+                val extractedSar = extractPixelWidthHeightRatio(format)
+                if (abs(extractedSar - 1f) > Mp4VideoAspectInfo.SAR_EPSILON) {
+                    sar = extractedSar
+                }
+            } else if (mime.startsWith("audio/")) {
+                hasAudio = true
+            }
+        }
+        return base.copy(
+            rawWidth = width,
+            rawHeight = height,
+            rotationDegrees = rotation,
+            frameRate = if (fps > 0f) fps else 30f,
+            hasAudio = hasAudio,
+            pixelWidthHeightRatio = sar
+        )
+    }
+
     fun extractFilmstripThumbnails(
         context: Context,
         uri: Uri,
         count: Int = 8,
-        targetHeightPx: Int = 96
+        targetHeightPx: Int = 96,
+        shouldContinue: () -> Boolean = { true },
+        onFrameDecoded: ((Int, Bitmap) -> Unit)? = null
     ): List<Bitmap> {
         if (count <= 0) return emptyList()
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(context, uri)
+            setRetrieverDataSource(retriever, context, uri)
             val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
             if (durationMs <= 0L) return emptyList()
             val result = ArrayList<Bitmap>(count)
             val stepUs = (durationMs * 1000L) / count
             for (i in 0 until count) {
+                if (!shouldContinue()) break
                 val timeUs = (i * stepUs + stepUs / 2L).coerceIn(0L, durationMs * 1000L)
                 val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                     retriever.getScaledFrameAtTime(
@@ -183,6 +249,7 @@ object VideoMediaInspector {
                 }
                 if (frame != null) {
                     result.add(frame)
+                    onFrameDecoded?.invoke(i, frame)
                 }
             }
             result
@@ -196,17 +263,8 @@ object VideoMediaInspector {
     fun extractThumbnail(context: Context, uri: Uri, maxSizePx: Int = 160): Bitmap? {
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(context, uri)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                retriever.getScaledFrameAtTime(
-                    0L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    maxSizePx,
-                    maxSizePx
-                )
-            } else {
-                retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            }
+            setRetrieverDataSource(retriever, context, uri)
+            extractFirstFrame(retriever, maxSizePx)
         } catch (_: Exception) {
             null
         } finally {
@@ -214,7 +272,31 @@ object VideoMediaInspector {
         }
     }
 
-    private fun readRetrieverMetadata(retriever: MediaMetadataRetriever): VideoMetadata {
+    private fun extractFirstFrame(retriever: MediaMetadataRetriever, maxSizePx: Int): Bitmap? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            retriever.getScaledFrameAtTime(
+                0L,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                maxSizePx,
+                maxSizePx
+            )
+        } else {
+            retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        }
+
+    private fun setRetrieverDataSource(
+        retriever: MediaMetadataRetriever,
+        context: Context,
+        uri: Uri
+    ) {
+        if (uri.scheme == "file" && !uri.path.isNullOrEmpty()) {
+            retriever.setDataSource(uri.path)
+        } else {
+            retriever.setDataSource(context, uri)
+        }
+    }
+
+    internal fun readRetrieverMetadata(retriever: MediaMetadataRetriever): VideoMetadata {
         val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
             ?.toLongOrNull() ?: 0L
         val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
@@ -229,13 +311,15 @@ object VideoMediaInspector {
             ?.toFloatOrNull() ?: 0f
         val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
             ?.equals("yes", ignoreCase = true) == true
+        // Leave frameRate as 0f when CAPTURE_FRAMERATE is absent so enrichWithExtractor() can
+        // populate the actual track frame rate (e.g. 60fps) before falling back to 30f.
         return VideoMetadata(
             durationMs = durationMs,
             rawWidth = width,
             rawHeight = height,
             rotationDegrees = rotation,
             bitrateBps = bitrate,
-            frameRate = if (captureFps > 0f) captureFps else 30f,
+            frameRate = if (captureFps > 0f) captureFps else 0f,
             hasAudio = hasAudio
         )
     }

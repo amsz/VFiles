@@ -324,7 +324,7 @@ class VideoEditFileJob(
                 StandardOpenOption.WRITE
             ).use { out ->
                 localOutput.inputStream().use { input ->
-                    input.copyTo(out)
+                    input.copyTo(out, COPY_BUFFER_SIZE)
                 }
             }
 
@@ -378,7 +378,7 @@ class VideoEditFileJob(
                     StandardOpenOption.WRITE
                 ).use { out ->
                     localOutput.inputStream().use { input ->
-                        input.copyTo(out)
+                        input.copyTo(out, COPY_BUFFER_SIZE)
                     }
                 }
             } catch (e: IOException) {
@@ -441,5 +441,9 @@ class VideoEditFileJob(
         if (Thread.interrupted()) {
             throw InterruptedIOException()
         }
+    }
+
+    companion object {
+        private const val COPY_BUFFER_SIZE = 256 * 1024
     }
 }

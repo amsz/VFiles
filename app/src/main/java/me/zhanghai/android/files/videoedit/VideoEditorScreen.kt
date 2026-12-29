@@ -5,7 +5,7 @@
 
 package me.zhanghai.android.files.videoedit
 
-import android.graphics.Bitmap
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.annotation.DrawableRes
 import androidx.annotation.OptIn
@@ -70,6 +70,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -87,13 +88,19 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.compose.ContentFrame
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import java8.nio.file.Path
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.file.fileProviderUri
@@ -128,6 +135,8 @@ private enum class CropDragMode {
     NONE, MOVE, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, LEFT, RIGHT, TOP, BOTTOM
 }
 
+private const val FILMSTRIP_SLOT_COUNT = 8
+
 @OptIn(UnstableApi::class)
 @Composable
 fun VideoEditorScreen(
@@ -136,12 +145,16 @@ fun VideoEditorScreen(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
-    val uri = remember(sourcePath) { sourcePath.fileProviderUri }
+    val uri = remember(sourcePath) {
+        if (sourcePath.isLinuxPath) Uri.fromFile(sourcePath.toFile()) else sourcePath.fileProviderUri
+    }
     val fileName = remember(sourcePath) { sourcePath.fileName?.toString().orEmpty() }
 
     var selectedTab by remember { mutableStateOf(VideoEditTab.TRIM) }
     var metadata by remember { mutableStateOf<VideoMetadata?>(null) }
-    var filmstrip by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var filmstrip by remember {
+        mutableStateOf<List<ImageBitmap?>>(List(FILMSTRIP_SLOT_COUNT) { null })
+    }
 
     // Trim state
     var trimStartMs by remember { mutableLongStateOf(0L) }
@@ -167,16 +180,36 @@ fun VideoEditorScreen(
     val isRemoteSource = remember(sourcePath) { !sourcePath.isLinuxPath }
     var remoteExportDir by remember { mutableStateOf(Settings.REMOTE_VIDEO_EXPORT_DIRECTORY.value) }
 
-    // Player & playback position
-    val player = remember(context, uri) {
-        ExoPlayer.Builder(context).build().apply {
+    // Player & playback position (reuse open remote SeekableByteChannel across preview seeks)
+    val managedRemoteFactory = remember(context, sourcePath, isRemoteSource) {
+        if (isRemoteSource) {
+            PathSeekableDataSource.managedFactoryFor(
+                uriToPath = mapOf(uri to sourcePath),
+                fallbackFactory = DefaultDataSource.Factory(context)
+            )
+        } else {
+            null
+        }
+    }
+    val player = remember(context, uri, managedRemoteFactory) {
+        ExoPlayer.Builder(context).apply {
+            if (managedRemoteFactory != null) {
+                setMediaSourceFactory(DefaultMediaSourceFactory(managedRemoteFactory))
+            }
+        }.build().apply {
             setMediaItem(MediaItem.fromUri(uri))
             repeatMode = Player.REPEAT_MODE_ONE
             prepare()
             playWhenReady = false
         }
     }
-    DisposableEffect(player) { onDispose { player.release() } }
+    DisposableEffect(player, managedRemoteFactory) {
+        onDispose {
+            // Release ExoPlayer first (waits for playback thread shutdown) before closing channels.
+            player.release()
+            runCatching { managedRemoteFactory?.close() }
+        }
+    }
     LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }
 
     var isPlaying by remember { mutableStateOf(false) }
@@ -186,14 +219,32 @@ fun VideoEditorScreen(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                if (!isScrubbingPreview) {
+                    currentPositionMs = player.currentPosition.coerceAtLeast(0L)
+                }
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                if (!isScrubbingPreview) {
+                    currentPositionMs = newPosition.positionMs.coerceAtLeast(0L)
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY && trimEndMs <= 0L) {
-                    val d = player.duration
-                    if (d > 0L) {
-                        trimStartMs = 0L
-                        trimEndMs = d
+                if (playbackState == Player.STATE_READY) {
+                    if (trimEndMs <= 0L) {
+                        val d = player.duration
+                        if (d > 0L) {
+                            trimStartMs = 0L
+                            trimEndMs = d
+                        }
+                    }
+                    if (!isScrubbingPreview) {
+                        currentPositionMs = player.currentPosition.coerceAtLeast(0L)
                     }
                 }
             }
@@ -204,29 +255,58 @@ fun VideoEditorScreen(
 
     LaunchedEffect(sourcePath) {
         fastTrimCheck = null
-        val meta = withContext(Dispatchers.IO) {
-            runCatching { VideoMediaInspector.inspect(context, sourcePath) }.getOrNull()
+        filmstrip = List(FILMSTRIP_SLOT_COUNT) { null }
+        coroutineScope {
+            val metaDeferred = async(Dispatchers.IO) {
+                runCatching { VideoMediaInspector.inspect(context, sourcePath) }.getOrNull()
+            }
+            val trimSupportDeferred = async(Dispatchers.IO) {
+                Mp4LosslessRemuxer.checkFastTrimSupport(context, sourcePath)
+            }
+            val uiScope = this
+            val thumbsJob = launch(Dispatchers.IO) {
+                VideoMediaInspector.extractFilmstripThumbnails(
+                    context = context,
+                    uri = uri,
+                    count = FILMSTRIP_SLOT_COUNT,
+                    shouldContinue = { isActive },
+                    onFrameDecoded = { index, bitmap ->
+                        val imageBitmap = bitmap.asImageBitmap()
+                        uiScope.launch(Dispatchers.Main.immediate) {
+                            if (index in 0 until FILMSTRIP_SLOT_COUNT) {
+                                filmstrip = filmstrip.toMutableList().also { it[index] = imageBitmap }
+                            }
+                        }
+                    }
+                )
+            }
+            val meta = metaDeferred.await()
+            metadata = meta
+            if (meta != null && meta.durationMs > 0L) {
+                trimStartMs = 0L
+                trimEndMs = meta.durationMs
+            }
+            val trimSupport = trimSupportDeferred.await()
+            fastTrimCheck = trimSupport
+            if (!trimSupport.supported) {
+                quickTrim = false
+            }
+            thumbsJob.join()
         }
-        metadata = meta
-        if (meta != null && meta.durationMs > 0L) {
-            trimStartMs = 0L
-            trimEndMs = meta.durationMs
-        }
-        val trimSupport = withContext(Dispatchers.IO) {
-            Mp4LosslessRemuxer.checkFastTrimSupport(context, sourcePath)
-        }
-        fastTrimCheck = trimSupport
-        if (!trimSupport.supported) {
-            quickTrim = false
-        }
-        val thumbs = withContext(Dispatchers.IO) {
-            VideoMediaInspector.extractFilmstripThumbnails(context, uri, count = 8)
-        }
-        filmstrip = thumbs
     }
 
-    // Keep playhead updated and loop inside [trimStartMs, trimEndMs] only while actively playing.
-    LaunchedEffect(player, selectedTab, trimStartMs, trimEndMs, isScrubbingTrim, isScrubbingPreview) {
+    // Keep playhead updated and loop inside [trimStartMs, trimEndMs] only while actively playing
+    // (zero idle polling while paused).
+    LaunchedEffect(
+        player,
+        isPlaying,
+        selectedTab,
+        trimStartMs,
+        trimEndMs,
+        isScrubbingTrim,
+        isScrubbingPreview
+    ) {
+        if (!isPlaying) return@LaunchedEffect
         while (true) {
             val pos = player.currentPosition.coerceAtLeast(0L)
             if (!isScrubbingPreview) {
@@ -428,7 +508,7 @@ fun VideoEditorScreen(
                     when (selectedTab) {
                         VideoEditTab.TRIM -> TrimControlPanel(
                             durationMs = durationMs,
-                            currentPositionMs = currentPositionMs,
+                            currentPositionMsProvider = { currentPositionMs },
                             startMs = trimStartMs,
                             endMs = trimEndMs,
                             filmstrip = filmstrip,
@@ -449,6 +529,7 @@ fun VideoEditorScreen(
                                     lastScrubSeekRealtimeMs = now
                                     player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
                                     val seekTarget = if (movedEnd) newEnd else newStart
+                                    currentPositionMs = seekTarget
                                     player.seekTo(seekTarget)
                                 }
                             },
@@ -457,6 +538,7 @@ fun VideoEditorScreen(
                                 player.pause()
                                 player.setSeekParameters(SeekParameters.EXACT)
                                 val seekTarget = if (lastMovedTrimEnd) trimEndMs else trimStartMs
+                                currentPositionMs = seekTarget
                                 player.seekTo(seekTarget)
                             },
                             onNudgeRange = { newStart, newEnd, movedEnd ->
@@ -467,6 +549,7 @@ fun VideoEditorScreen(
                                 player.pause()
                                 player.setSeekParameters(SeekParameters.EXACT)
                                 val seekTarget = if (movedEnd) newEnd else newStart
+                                currentPositionMs = seekTarget
                                 player.seekTo(seekTarget)
                             },
                             onQuickModeChange = { quickTrim = it },
@@ -621,10 +704,10 @@ private fun VideoPreviewStage(
 @Composable
 private fun TrimControlPanel(
     durationMs: Long,
-    currentPositionMs: Long,
+    currentPositionMsProvider: () -> Long,
     startMs: Long,
     endMs: Long,
-    filmstrip: List<Bitmap>,
+    filmstrip: List<ImageBitmap?>,
     quickMode: Boolean,
     canUseQuickMode: Boolean,
     fastTrimCheck: FastTrimCheckResult?,
@@ -689,15 +772,23 @@ private fun TrimControlPanel(
     ) {
         if (filmstrip.isNotEmpty()) {
             Row(modifier = Modifier.fillMaxSize()) {
-                filmstrip.forEach { bitmap ->
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    )
+                filmstrip.forEach { imageBitmap ->
+                    if (imageBitmap != null) {
+                        Image(
+                            bitmap = imageBitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    } else {
+                        Spacer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
                 }
             }
         }
@@ -705,7 +796,7 @@ private fun TrimControlPanel(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val startFrac = (startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
             val endFrac = (endMs.toFloat() / durationMs.toFloat()).coerceIn(startFrac, 1f)
-            val posFrac = (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            val posFrac = (currentPositionMsProvider().toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
 
             val startX = size.width * startFrac
             val endX = size.width * endFrac

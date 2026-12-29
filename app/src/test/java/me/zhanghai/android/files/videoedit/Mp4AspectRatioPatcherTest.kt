@@ -5,6 +5,12 @@
 
 package me.zhanghai.android.files.videoedit
 
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSpec
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,10 +18,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
 
+@RunWith(RobolectricTestRunner::class)
 class Mp4AspectRatioPatcherTest {
 
     @Test
@@ -290,5 +299,68 @@ class Mp4AspectRatioPatcherTest {
             it.write(payload)
         }
         return boxOut.toByteArray()
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun inspectDataSourceBuffersAdjacentBoxReadsToMinimizeOpenCalls() {
+        val mp4Bytes = buildSyntheticMp4(
+            codedWidth = 1440,
+            codedHeight = 1080,
+            tkhdWidth = 1920,
+            tkhdHeight = 1080,
+            paspH = 4,
+            paspV = 3,
+            mdatPayload = ByteArray(64)
+        )
+        var openCalls = 0
+        val countingDataSource = object : BaseDataSource(/* isNetwork = */ false) {
+            private var pos = 0
+            private var remaining = 0
+            private var openedUri: Uri? = null
+
+            override fun open(dataSpec: DataSpec): Long {
+                openCalls++
+                openedUri = dataSpec.uri
+                pos = dataSpec.position.toInt().coerceIn(0, mp4Bytes.size)
+                val avail = mp4Bytes.size - pos
+                remaining = if (dataSpec.length == C.LENGTH_UNSET.toLong()) {
+                    avail
+                } else {
+                    minOf(dataSpec.length.toInt(), avail)
+                }
+                return remaining.toLong()
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (remaining <= 0) return C.RESULT_END_OF_INPUT
+                val toCopy = minOf(length, remaining)
+                System.arraycopy(mp4Bytes, pos, buffer, offset, toCopy)
+                pos += toCopy
+                remaining -= toCopy
+                return toCopy
+            }
+
+            override fun getUri(): Uri? = openedUri
+
+            override fun close() {
+                remaining = 0
+            }
+        }
+
+        val info = Mp4AspectRatioPatcher.inspect(
+            dataSource = countingDataSource,
+            uri = Uri.parse("vfiles-stream://synthetic"),
+            fileLength = mp4Bytes.size.toLong()
+        )
+        assertNotNull(info)
+        assertEquals(4L, info!!.paspHSpacing)
+        assertEquals(3L, info.paspVSpacing)
+        assertEquals(1920 shl 16, info.tkhdWidthFixed)
+        assertEquals(1080 shl 16, info.tkhdHeightFixed)
+        assertTrue(
+            "Expected buffered reader to inspect synthetic MP4 in <= 2 opens, got $openCalls",
+            openCalls <= 2
+        )
     }
 }

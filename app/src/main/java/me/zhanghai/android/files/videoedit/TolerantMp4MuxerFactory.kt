@@ -24,7 +24,10 @@ import androidx.media3.muxer.SeekableMuxerOutput
 import com.google.common.collect.ImmutableList
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.channels.ClosedChannelException
+import java.nio.channels.FileChannel
 
 /**
  * Fault-tolerant [AnnexBToAvccConverter] for hardware MediaCodec encoders (such as MTK) that
@@ -114,7 +117,12 @@ internal object TolerantAnnexBToAvccConverter : AnnexBToAvccConverter {
     private fun findAnnexBNalRanges(buffer: ByteBuffer): IntArray? {
         val pos = buffer.position()
         val limit = buffer.limit()
-        var firstStartCode = findNextThreeByteStartCode(buffer, pos, limit)
+        if (buffer.hasArray()) {
+            val arr = buffer.array()
+            val baseOffset = buffer.arrayOffset()
+            return findAnnexBNalRangesArray(arr, baseOffset + pos, baseOffset + limit, baseOffset)
+        }
+        val firstStartCode = findNextThreeByteStartCodeBuffer(buffer, pos, limit)
         if (firstStartCode < 0) {
             return null
         }
@@ -125,7 +133,7 @@ internal object TolerantAnnexBToAvccConverter : AnnexBToAvccConverter {
         var searchFrom = nalStart
 
         while (searchFrom < limit) {
-            val nextStartCode = findNextThreeByteStartCode(buffer, searchFrom, limit)
+            val nextStartCode = findNextThreeByteStartCodeBuffer(buffer, searchFrom, limit)
             var nalEnd = if (nextStartCode >= 0) nextStartCode else limit
             if (nextStartCode >= 0) {
                 // Strip leading zero bytes belonging to a 4-byte start code (00 00 00 01) or
@@ -151,17 +159,85 @@ internal object TolerantAnnexBToAvccConverter : AnnexBToAvccConverter {
         return if (count > 0) ranges.copyOf(count) else null
     }
 
-    private fun findNextThreeByteStartCode(buffer: ByteBuffer, from: Int, limit: Int): Int {
+    private fun findAnnexBNalRangesArray(
+        arr: ByteArray,
+        fromIdx: Int,
+        limitIdx: Int,
+        baseOffset: Int
+    ): IntArray? {
+        val firstStartCode = findNextThreeByteStartCodeArray(arr, fromIdx, limitIdx)
+        if (firstStartCode < 0) {
+            return null
+        }
+
+        var ranges = IntArray(8)
+        var count = 0
+        var nalStart = firstStartCode + 3
+        var searchFrom = nalStart
+
+        while (searchFrom < limitIdx) {
+            val nextStartCode = findNextThreeByteStartCodeArray(arr, searchFrom, limitIdx)
+            var nalEnd = if (nextStartCode >= 0) nextStartCode else limitIdx
+            if (nextStartCode >= 0) {
+                while (nalEnd > nalStart && arr[nalEnd - 1].toInt() == 0) {
+                    nalEnd--
+                }
+            }
+            if (nalEnd > nalStart) {
+                if (count + 2 > ranges.size) {
+                    ranges = ranges.copyOf(ranges.size * 2)
+                }
+                ranges[count++] = nalStart - baseOffset
+                ranges[count++] = nalEnd - baseOffset
+            }
+            if (nextStartCode < 0) {
+                break
+            }
+            nalStart = nextStartCode + 3
+            searchFrom = nalStart
+        }
+
+        return if (count > 0) ranges.copyOf(count) else null
+    }
+
+    /**
+     * 3-byte skip scan for `00 00 01` on a backing [ByteArray]. Any non-{0,1} byte at `i+2`
+     * allows safely skipping 3 bytes at once, avoiding ~65%+ of byte reads on compressed streams.
+     */
+    private fun findNextThreeByteStartCodeArray(arr: ByteArray, from: Int, limit: Int): Int {
         var i = from
         val last = limit - 3
         while (i <= last) {
-            if (buffer.get(i).toInt() == 0 &&
-                buffer.get(i + 1).toInt() == 0 &&
-                buffer.get(i + 2).toInt() == 1
-            ) {
-                return i
+            val b2 = arr[i + 2].toInt()
+            if (b2 == 1) {
+                if (arr[i].toInt() == 0 && arr[i + 1].toInt() == 0) {
+                    return i
+                }
+                i += 3
+            } else if (b2 == 0) {
+                i += if (arr[i + 1].toInt() == 0) 1 else 2
+            } else {
+                i += 3
             }
-            i++
+        }
+        return -1
+    }
+
+    private fun findNextThreeByteStartCodeBuffer(buffer: ByteBuffer, from: Int, limit: Int): Int {
+        var i = from
+        val last = limit - 3
+        while (i <= last) {
+            val b2 = buffer.get(i + 2).toInt()
+            if (b2 == 1) {
+                if (buffer.get(i).toInt() == 0 && buffer.get(i + 1).toInt() == 0) {
+                    return i
+                }
+                i += 3
+            } else if (b2 == 0) {
+                i += if (buffer.get(i + 1).toInt() == 0) 1 else 2
+            } else {
+                i += 3
+            }
         }
         return -1
     }
@@ -242,6 +318,7 @@ internal object TolerantAnnexBToAvccConverter : AnnexBToAvccConverter {
  */
 @OptIn(UnstableApi::class)
 internal class TolerantMp4MuxerFactory(
+    private val streamableOutput: Boolean = true,
     private val onWarning: ((String) -> Unit)? = null
 ) : Muxer.Factory {
 
@@ -252,9 +329,9 @@ internal class TolerantMp4MuxerFactory(
         } catch (e: FileNotFoundException) {
             throw MuxerException("Error creating file output stream", e)
         }
-        val mp4Muxer = Mp4Muxer.Builder(SeekableMuxerOutput.of(fos))
+        val mp4Muxer = Mp4Muxer.Builder(BufferedSeekableMuxerOutput(fos))
             .setAnnexBToAvccConverter(TolerantAnnexBToAvccConverter)
-            .setAttemptStreamableOutputEnabled(true)
+            .setAttemptStreamableOutputEnabled(streamableOutput)
             .build()
         return TolerantMp4Muxer(mp4Muxer, fos, onWarning)
     }
@@ -329,5 +406,187 @@ internal class TolerantMp4MuxerFactory(
         companion object {
             private const val TAG = "TolerantMp4Muxer"
         }
+    }
+}
+
+/**
+ * Buffered [SeekableMuxerOutput] backed by a single reusable Direct [ByteBuffer] (default 512 KiB).
+ *
+ * Media3's `SeekableMuxerOutput.of(fos)` delegates every single audio/video sample directly to an
+ * unbuffered [FileChannel], generating hundreds of thousands of `lseek`/`write` syscalls and ART
+ * temporary direct-buffer copies per hour of video. This wrapper coalesces contiguous sequential
+ * writes (which make up >99.9% of `mdat` writes) while staying byte-for-byte identical to
+ * `SeekableMuxerOutput.of(fos)` across random seeks, overwrites, and `truncate()`.
+ */
+@OptIn(UnstableApi::class)
+internal class BufferedSeekableMuxerOutput(
+    private val fos: FileOutputStream,
+    private val bufferCapacity: Int = DEFAULT_BUFFER_CAPACITY
+) : SeekableMuxerOutput {
+
+    init {
+        require(bufferCapacity > 0) { "bufferCapacity must be positive: $bufferCapacity" }
+    }
+
+    private val channel: FileChannel = fos.channel
+    private val buffer: ByteBuffer = ByteBuffer.allocateDirect(bufferCapacity)
+    private var logicalPosition: Long = channel.position()
+    private var flushedFileSize: Long = channel.size()
+    private var channelPosition: Long = logicalPosition
+    private var bufStartPosition: Long = -1L
+    private var bufLength: Int = 0
+    private var closed: Boolean = false
+
+    @Throws(IOException::class)
+    override fun write(src: ByteBuffer): Int {
+        ensureOpen()
+        val totalToWrite = src.remaining()
+        if (totalToWrite == 0) return 0
+
+        if (bufLength > 0 && logicalPosition != bufStartPosition + bufLength) {
+            flushBuffer()
+        }
+        if (totalToWrite >= bufferCapacity) {
+            flushBuffer()
+            writeDirectlyToChannel(src)
+            return totalToWrite
+        }
+        if (bufLength > 0 && bufLength + totalToWrite > bufferCapacity) {
+            flushBuffer()
+        }
+        if (bufLength == 0) {
+            bufStartPosition = logicalPosition
+        }
+        buffer.limit(bufLength + totalToWrite)
+        buffer.position(bufLength)
+        buffer.put(src)
+        bufLength += totalToWrite
+        logicalPosition += totalToWrite
+        if (bufLength == bufferCapacity) {
+            flushBuffer()
+        }
+        return totalToWrite
+    }
+
+    @Throws(IOException::class)
+    override fun getPosition(): Long {
+        ensureOpen()
+        return logicalPosition
+    }
+
+    @Throws(IOException::class)
+    override fun setPosition(position: Long) {
+        ensureOpen()
+        require(position >= 0L) { "Negative position: $position" }
+        logicalPosition = position
+    }
+
+    @Throws(IOException::class)
+    override fun getSize(): Long {
+        ensureOpen()
+        return if (bufLength > 0) {
+            maxOf(flushedFileSize, bufStartPosition + bufLength)
+        } else {
+            flushedFileSize
+        }
+    }
+
+    @Throws(IOException::class)
+    override fun truncate(size: Long) {
+        ensureOpen()
+        require(size >= 0L) { "Negative size: $size" }
+        flushBuffer()
+        channel.truncate(size)
+        flushedFileSize = minOf(flushedFileSize, size)
+        if (logicalPosition > size) {
+            logicalPosition = size
+        }
+        channelPosition = channel.position()
+    }
+
+    override fun isOpen(): Boolean = !closed && channel.isOpen
+
+    @Throws(IOException::class)
+    override fun close() {
+        if (closed) return
+        var error: Throwable? = null
+        try {
+            flushBuffer()
+        } catch (t: Throwable) {
+            error = t
+        } finally {
+            closed = true
+            try {
+                fos.close()
+            } catch (t: Throwable) {
+                if (error != null) {
+                    error.addSuppressed(t)
+                } else {
+                    error = t
+                }
+            }
+        }
+        if (error != null) {
+            if (error is IOException) throw error
+            throw IOException("Failed to close buffered muxer output", error)
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun flushBuffer() {
+        if (bufLength <= 0) return
+        if (channelPosition != bufStartPosition) {
+            channel.position(bufStartPosition)
+            channelPosition = bufStartPosition
+        }
+        buffer.limit(bufLength)
+        buffer.position(0)
+        while (buffer.hasRemaining()) {
+            val written = channel.write(buffer)
+            if (written <= 0) {
+                throw IOException("Failed to flush buffered muxer output")
+            }
+        }
+        val endPos = bufStartPosition + bufLength
+        channelPosition = endPos
+        if (endPos > flushedFileSize) {
+            flushedFileSize = endPos
+        }
+        bufStartPosition = -1L
+        bufLength = 0
+    }
+
+    @Throws(IOException::class)
+    private fun writeDirectlyToChannel(src: ByteBuffer) {
+        val startPos = logicalPosition
+        if (channelPosition != startPos) {
+            channel.position(startPos)
+            channelPosition = startPos
+        }
+        var totalWritten = 0L
+        while (src.hasRemaining()) {
+            val written = channel.write(src)
+            if (written <= 0) {
+                throw IOException("Failed to write direct chunk to FileChannel")
+            }
+            totalWritten += written
+        }
+        val endPos = startPos + totalWritten
+        channelPosition = endPos
+        logicalPosition = endPos
+        if (endPos > flushedFileSize) {
+            flushedFileSize = endPos
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun ensureOpen() {
+        if (closed) {
+            throw ClosedChannelException()
+        }
+    }
+
+    companion object {
+        const val DEFAULT_BUFFER_CAPACITY: Int = 512 * 1024
     }
 }

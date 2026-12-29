@@ -117,8 +117,13 @@ internal object Mp4AspectRatioPatcher {
     private class DataSourceRandomReader(
         private val dataSource: DataSource,
         private val uri: Uri,
-        override val length: Long
+        override val length: Long,
+        private val bufferSize: Int = 8 * 1024
     ) : RandomReader {
+        private val cache = ByteArray(bufferSize)
+        private var cacheStart = -1L
+        private var cacheLen = 0
+
         override fun readAt(offset: Long, buffer: ByteArray, length: Int): Int {
             if (offset < 0L || (this.length > 0L && offset >= this.length) || length <= 0) return 0
             val toRead = if (this.length > 0L) {
@@ -127,16 +132,51 @@ internal object Mp4AspectRatioPatcher {
                 length
             }
             if (toRead <= 0) return 0
-            dataSource.close()
-            val opened = dataSource.open(DataSpec(uri, offset, toRead.toLong()))
-            if (opened == 0L) return 0
+
             var total = 0
             while (total < toRead) {
-                val read = dataSource.read(buffer, total, toRead - total)
-                if (read == C.RESULT_END_OF_INPUT || read <= 0) break
-                total += read
+                val curOffset = offset + total
+                if (cacheLen <= 0 || curOffset < cacheStart || curOffset >= cacheStart + cacheLen) {
+                    val filled = refillCacheAt(curOffset)
+                    if (filled <= 0) break
+                }
+                val cacheOffset = (curOffset - cacheStart).toInt()
+                val copyLen = minOf(toRead - total, cacheLen - cacheOffset)
+                System.arraycopy(cache, cacheOffset, buffer, total, copyLen)
+                total += copyLen
             }
             return total
+        }
+
+        private fun refillCacheAt(startOffset: Long): Int {
+            val targetFetch = if (this.length > 0L) {
+                minOf(bufferSize.toLong(), this.length - startOffset).toInt()
+            } else {
+                bufferSize
+            }
+            if (targetFetch <= 0) {
+                cacheStart = -1L
+                cacheLen = 0
+                return 0
+            }
+            dataSource.close()
+            val specLength = if (this.length > 0L) targetFetch.toLong() else C.LENGTH_UNSET.toLong()
+            val opened = dataSource.open(DataSpec(uri, startOffset, specLength))
+            if (opened == 0L) {
+                cacheStart = -1L
+                cacheLen = 0
+                return 0
+            }
+            val maxBytes = if (opened > 0L) minOf(targetFetch.toLong(), opened).toInt() else targetFetch
+            var filled = 0
+            while (filled < maxBytes) {
+                val read = dataSource.read(cache, filled, maxBytes - filled)
+                if (read == C.RESULT_END_OF_INPUT || read <= 0) break
+                filled += read
+            }
+            cacheStart = startOffset
+            cacheLen = filled
+            return filled
         }
     }
 

@@ -17,8 +17,10 @@ import java8.nio.file.Path
 import java8.nio.file.StandardOpenOption
 import me.zhanghai.android.files.provider.common.newByteChannel
 import me.zhanghai.android.files.provider.linux.isLinuxPath
+import java.io.Closeable
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.util.Collections
 import kotlin.math.min
 
 /**
@@ -184,7 +186,76 @@ class PathSeekableDataSource(
             fallbackFactory: DataSource.Factory,
             bufferSize: Int = DEFAULT_BUFFER_SIZE
         ): DataSource.Factory = DataSource.Factory {
-            RoutingPathDataSource(uriToPath, fallbackFactory, bufferSize)
+            RoutingPathDataSource(
+                uriToPath = uriToPath,
+                fallbackFactory = fallbackFactory,
+                bufferSize = bufferSize,
+                keepChannelOpenOnClose = false
+            )
+        }
+
+        /**
+         * Creates a session-scoped [ManagedDataSourceFactory] that keeps each [DataSource]
+         * instance's underlying remote [SeekableByteChannel] open across repeated `close()/open()`
+         * seeks (avoiding per-seek SMB/SFTP reconnect handshakes), while avoiding cross-instance
+         * channel sharing races. Callers MUST call [ManagedDataSourceFactory.close] in `finally`.
+         */
+        fun managedFactoryFor(
+            uriToPath: Map<Uri, Path>,
+            fallbackFactory: DataSource.Factory,
+            bufferSize: Int = DEFAULT_BUFFER_SIZE,
+            channelOpener: (Path) -> SeekableByteChannel = {
+                it.newByteChannel(StandardOpenOption.READ)
+            }
+        ): ManagedDataSourceFactory = ManagedDataSourceFactory(
+            uriToPath = uriToPath,
+            fallbackFactory = fallbackFactory,
+            bufferSize = bufferSize,
+            channelOpener = channelOpener
+        )
+    }
+
+    @OptIn(UnstableApi::class)
+    class ManagedDataSourceFactory internal constructor(
+        private val uriToPath: Map<Uri, Path>,
+        private val fallbackFactory: DataSource.Factory,
+        private val bufferSize: Int,
+        private val channelOpener: (Path) -> SeekableByteChannel
+    ) : DataSource.Factory, Closeable {
+
+        private val createdSources = Collections.synchronizedList(mutableListOf<RoutingPathDataSource>())
+        @Volatile
+        private var closed = false
+
+        override fun createDataSource(): DataSource {
+            val keepOpen = !closed
+            val source = RoutingPathDataSource(
+                uriToPath = uriToPath,
+                fallbackFactory = fallbackFactory,
+                bufferSize = bufferSize,
+                keepChannelOpenOnClose = keepOpen,
+                channelOpener = channelOpener
+            )
+            if (keepOpen) {
+                createdSources.add(source)
+                if (closed) {
+                    source.releaseAll()
+                    createdSources.remove(source)
+                }
+            }
+            return source
+        }
+
+        override fun close() {
+            closed = true
+            val snapshot = synchronized(createdSources) {
+                val copy = createdSources.toList()
+                createdSources.clear()
+                copy
+            }
+            for (source in snapshot) {
+                runCatching { source.releaseAll() }
+            }
         }
     }
 }
@@ -192,36 +263,67 @@ class PathSeekableDataSource(
 /**
  * Routes [DataSpec] URIs present in [uriToPath] to a buffered [PathSeekableDataSource] and
  * delegates any other URI to [fallbackFactory].
+ *
+ * When [keepChannelOpenOnClose] is true, each [RoutingPathDataSource] caches its own
+ * [PathSeekableDataSource] per [Path] so consecutive seeks on the same reader reuse the open
+ * remote channel without sharing channels across concurrent readers.
  */
 @OptIn(UnstableApi::class)
 private class RoutingPathDataSource(
     private val uriToPath: Map<Uri, Path>,
     private val fallbackFactory: DataSource.Factory,
-    private val bufferSize: Int
+    private val bufferSize: Int,
+    private val keepChannelOpenOnClose: Boolean,
+    private val channelOpener: (Path) -> SeekableByteChannel = {
+        it.newByteChannel(StandardOpenOption.READ)
+    }
 ) : DataSource {
 
     private var active: DataSource? = null
     private var activeUri: Uri? = null
     private val listeners = mutableListOf<androidx.media3.datasource.TransferListener>()
+    private val cachedByPath = HashMap<Path, PathSeekableDataSource>()
 
     override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
         listeners.add(transferListener)
         active?.addTransferListener(transferListener)
+        cachedByPath.values.forEach { ds ->
+            if (ds !== active) {
+                ds.addTransferListener(transferListener)
+            }
+        }
     }
 
     @Throws(IOException::class)
     override fun open(dataSpec: DataSpec): Long {
         val path = uriToPath[dataSpec.uri]
         val ds = if (path != null) {
-            PathSeekableDataSource(
-                path = path,
-                bufferSize = bufferSize,
-                keepChannelOpenOnClose = false
-            )
+            if (keepChannelOpenOnClose) {
+                cachedByPath.getOrPut(path) {
+                    PathSeekableDataSource(
+                        path = path,
+                        bufferSize = bufferSize,
+                        keepChannelOpenOnClose = true,
+                        channelOpener = channelOpener
+                    ).also { created ->
+                        listeners.forEach { created.addTransferListener(it) }
+                    }
+                }
+            } else {
+                PathSeekableDataSource(
+                    path = path,
+                    bufferSize = bufferSize,
+                    keepChannelOpenOnClose = false,
+                    channelOpener = channelOpener
+                ).also { created ->
+                    listeners.forEach { created.addTransferListener(it) }
+                }
+            }
         } else {
-            fallbackFactory.createDataSource()
+            fallbackFactory.createDataSource().also { created ->
+                listeners.forEach { created.addTransferListener(it) }
+            }
         }
-        listeners.forEach { ds.addTransferListener(it) }
         active = ds
         activeUri = dataSpec.uri
         return ds.open(dataSpec)
@@ -241,5 +343,19 @@ private class RoutingPathDataSource(
         active = null
         activeUri = null
         ds?.close()
+    }
+
+    fun releaseAll() {
+        val ds = active
+        active = null
+        activeUri = null
+        if (ds != null) {
+            runCatching { ds.close() }
+        }
+        val cached = cachedByPath.values.toList()
+        cachedByPath.clear()
+        for (item in cached) {
+            runCatching { item.release() }
+        }
     }
 }

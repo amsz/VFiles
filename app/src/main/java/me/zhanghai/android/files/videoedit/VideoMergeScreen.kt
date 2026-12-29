@@ -5,7 +5,6 @@
 
 package me.zhanghai.android.files.videoedit
 
-import android.graphics.Bitmap
 import android.text.format.Formatter
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -49,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -59,15 +59,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java8.nio.file.Path
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import me.zhanghai.android.files.R
-import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.settings.Settings
 
 private data class MergeClipInfo(
     val metadata: VideoMetadata?,
-    val thumbnail: Bitmap?
+    val thumbnail: ImageBitmap?,
+    val header: FastMergeClipHeader? = null
 )
 
 @Composable
@@ -79,7 +84,6 @@ fun VideoMergeScreen(
     val context = LocalContext.current
     val clips = remember { mutableStateListOf<Path>().apply { addAll(initialPaths) } }
     val clipInfos = remember { mutableStateMapOf<Path, MergeClipInfo>() }
-    var fastMergeCheck by remember { mutableStateOf<FastMergeCheckResult?>(null) }
     var quickMode by remember { mutableStateOf(true) }
     var userToggledMode by remember { mutableStateOf(false) }
     var quality by remember { mutableStateOf(Settings.VIDEO_QUALITY.value) }
@@ -87,23 +91,35 @@ fun VideoMergeScreen(
     var remoteExportDir by remember { mutableStateOf(Settings.REMOTE_VIDEO_EXPORT_DIRECTORY.value) }
 
     LaunchedEffect(initialPaths) {
-        withContext(Dispatchers.IO) {
-            for (path in initialPaths) {
-                val uri = path.fileProviderUri
-                val meta = runCatching { VideoMediaInspector.inspect(context, path) }.getOrNull()
-                val thumb = runCatching { VideoMediaInspector.extractThumbnail(context, uri) }.getOrNull()
-                clipInfos[path] = MergeClipInfo(meta, thumb)
-            }
+        val semaphore = Semaphore(permits = 2)
+        coroutineScope {
+            initialPaths.map { path ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        val (meta, thumbBitmap) = runCatching {
+                            VideoMediaInspector.inspectWithThumbnail(context, path)
+                        }.getOrDefault(null to null)
+                        val thumb = thumbBitmap?.asImageBitmap()
+                        val header = Mp4LosslessRemuxer.inspectClipForFastMerge(context, path)
+                        withContext(Dispatchers.Main.immediate) {
+                            clipInfos[path] = MergeClipInfo(meta, thumb, header)
+                        }
+                    }
+                }
+            }.awaitAll()
         }
     }
 
-    val clipsSnapshot = clips.toList()
-    LaunchedEffect(clipsSnapshot) {
-        fastMergeCheck = null
-        val result = withContext(Dispatchers.IO) {
-            Mp4LosslessRemuxer.checkFastMergeSupport(context, clipsSnapshot)
-        }
-        fastMergeCheck = result
+    // Reordering or removing clips evaluates fast-merge compatibility synchronously in memory
+    // using the already-parsed headers (zero disk I/O and no button flicker).
+    val currentHeaders = clips.mapNotNull { clipInfos[it]?.header }
+    val fastMergeCheck = if (clips.size >= 2 && currentHeaders.size == clips.size) {
+        Mp4LosslessRemuxer.checkFastMergeSupport(currentHeaders)
+    } else {
+        null
+    }
+    LaunchedEffect(fastMergeCheck) {
+        val result = fastMergeCheck ?: return@LaunchedEffect
         if (!result.supported) {
             quickMode = false
         } else if (!userToggledMode) {
@@ -326,10 +342,10 @@ private fun MergeClipRow(
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
-                val bitmap = info?.thumbnail
-                if (bitmap != null) {
+                val imageBitmap = info?.thumbnail
+                if (imageBitmap != null) {
                     Image(
-                        bitmap = bitmap.asImageBitmap(),
+                        bitmap = imageBitmap,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

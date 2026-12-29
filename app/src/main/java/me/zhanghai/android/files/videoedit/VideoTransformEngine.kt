@@ -114,21 +114,12 @@ class VideoTransformEngine(private val context: Context) {
     private fun buildRemoteUriMap(paths: List<Path>): Map<Uri, Path> =
         paths.filterNot { it.isLinuxPath }.associateBy { it.fileProviderUri }
 
-    private fun Transformer.Builder.configureRemoteStreamingIfNeeded(paths: List<Path>) {
+    private fun createManagedRemoteFactory(paths: List<Path>): PathSeekableDataSource.ManagedDataSourceFactory? {
         val uriToPath = buildRemoteUriMap(paths)
-        if (uriToPath.isEmpty()) return
-        val dataSourceFactory = PathSeekableDataSource.factoryFor(
+        if (uriToPath.isEmpty()) return null
+        return PathSeekableDataSource.managedFactoryFor(
             uriToPath = uriToPath,
             fallbackFactory = DefaultDataSource.Factory(context)
-        )
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-        setAssetLoaderFactory(
-            ExoPlayerAssetLoader.Factory(
-                context,
-                DefaultDecoderFactory.Builder(context).build(),
-                Clock.DEFAULT,
-                mediaSourceFactory
-            )
         )
     }
 
@@ -201,6 +192,7 @@ class VideoTransformEngine(private val context: Context) {
                 hasAudio = meta.hasAudio,
                 outputFile = outputFile,
                 targetBitrate = null,
+                streamableOutput = true,
                 onProgress = onProgress,
                 diagnostics = diagnostics
             )
@@ -236,6 +228,7 @@ class VideoTransformEngine(private val context: Context) {
             hasAudio = meta.hasAudio,
             outputFile = outputFile,
             targetBitrate = targetBitrate,
+            streamableOutput = true,
             onProgress = onProgress,
             diagnostics = diagnostics
         )
@@ -332,6 +325,7 @@ class VideoTransformEngine(private val context: Context) {
             hasAudio = meta.hasAudio,
             outputFile = outputFile,
             targetBitrate = targetBitrate,
+            streamableOutput = true,
             onProgress = onProgress,
             diagnostics = diagnostics
         )
@@ -374,6 +368,7 @@ class VideoTransformEngine(private val context: Context) {
             hasAudio = meta.hasAudio,
             outputFile = outputFile,
             targetBitrate = targetBitrate,
+            streamableOutput = true,
             onProgress = onProgress,
             diagnostics = diagnostics
         )
@@ -474,6 +469,8 @@ class VideoTransformEngine(private val context: Context) {
                             emptyList()
                         }
                         val baseStartMs = completedDurationMs
+                        // Intermediate part files are deleted right after concat, so disable
+                        // streamable moov relocation to avoid multi-GB mdat shifts on close().
                         runSingleItemTransformerWithSplitFallback(
                             inputPath = path,
                             mediaItem = MediaItem.fromUri(resolveInputUri(path)),
@@ -482,6 +479,7 @@ class VideoTransformEngine(private val context: Context) {
                             hasAudio = clipMeta.hasAudio,
                             outputFile = partFile,
                             targetBitrate = targetBitrate,
+                            streamableOutput = false,
                             onProgress = { partPct ->
                                 val weighted = baseStartMs + (clipDurationMs * partPct.coerceIn(0, 100)) / 100L
                                 val overall = ((weighted * 92L) / totalDurationMs).toInt().coerceIn(0, 92)
@@ -559,8 +557,8 @@ class VideoTransformEngine(private val context: Context) {
 
         runTransformer(
             outputFile = outputFile,
+            remotePaths = inputPaths,
             configureBuilder = {
-                configureRemoteStreamingIfNeeded(inputPaths)
                 setVideoMimeType(MimeTypes.VIDEO_H264)
                 setAudioMimeType(MimeTypes.AUDIO_AAC)
                 setEncoderFactory(buildEncoderFactory(targetBitrate))
@@ -589,6 +587,7 @@ class VideoTransformEngine(private val context: Context) {
         hasAudio: Boolean,
         outputFile: File,
         targetBitrate: Int?,
+        streamableOutput: Boolean = true,
         onProgress: (Int) -> Unit,
         diagnostics: VideoEditDiagnosticSession?
     ) {
@@ -603,8 +602,8 @@ class VideoTransformEngine(private val context: Context) {
         try {
             runTransformer(
                 outputFile = outputFile,
+                remotePaths = listOf(inputPath),
                 configureBuilder = {
-                    configureRemoteStreamingIfNeeded(listOf(inputPath))
                     setVideoMimeType(MimeTypes.VIDEO_H264)
                     setAudioMimeType(MimeTypes.AUDIO_AAC)
                     if (targetBitrate != null) {
@@ -615,7 +614,9 @@ class VideoTransformEngine(private val context: Context) {
                     transformer.start(composition, outputFile.absolutePath)
                 },
                 onProgress = onProgress,
-                diagnostics = diagnostics
+                diagnostics = diagnostics,
+                streamableOutput = streamableOutput,
+                enableDebugTrace = false
             )
             return
         } catch (e: InterruptedIOException) {
@@ -656,8 +657,8 @@ class VideoTransformEngine(private val context: Context) {
             diagnostics?.recordEvent("splitAV step 1/3: video-only transcode")
             runTransformer(
                 outputFile = videoOnlyFile,
+                remotePaths = listOf(inputPath),
                 configureBuilder = {
-                    configureRemoteStreamingIfNeeded(listOf(inputPath))
                     setVideoMimeType(MimeTypes.VIDEO_H264)
                     if (targetBitrate != null) {
                         setEncoderFactory(buildEncoderFactory(targetBitrate))
@@ -667,7 +668,9 @@ class VideoTransformEngine(private val context: Context) {
                     transformer.start(videoComposition, videoOnlyFile.absolutePath)
                 },
                 onProgress = { pct -> onProgress((pct.coerceIn(0, 100) * 80) / 100) },
-                diagnostics = diagnostics
+                diagnostics = diagnostics,
+                streamableOutput = false,
+                enableDebugTrace = true
             )
 
             // 2. Audio-only pass (80..95%): single track cannot deadlock MuxerWrapper interleaving.
@@ -685,15 +688,17 @@ class VideoTransformEngine(private val context: Context) {
             diagnostics?.recordEvent("splitAV step 2/3: audio-only transcode")
             runTransformer(
                 outputFile = audioOnlyFile,
+                remotePaths = listOf(inputPath),
                 configureBuilder = {
-                    configureRemoteStreamingIfNeeded(listOf(inputPath))
                     setAudioMimeType(MimeTypes.AUDIO_AAC)
                 },
                 start = { transformer ->
                     transformer.start(audioComposition, audioOnlyFile.absolutePath)
                 },
                 onProgress = { pct -> onProgress(80 + (pct.coerceIn(0, 100) * 15) / 100) },
-                diagnostics = diagnostics
+                diagnostics = diagnostics,
+                streamableOutput = false,
+                enableDebugTrace = true
             )
 
             // 3. Lossless A/V mux (95..100%).
@@ -726,21 +731,32 @@ class VideoTransformEngine(private val context: Context) {
         }
 
     private fun buildEncoderFactory(targetVideoBitrateBps: Int): DefaultEncoderFactory {
+        // Request non-realtime max-throughput encoding (priority=1, operatingRate=Short.MAX_VALUE)
+        // so hardware VPU encoders run uncapped instead of throttling to 30fps; enableFallback
+        // ensures devices rejecting performance parameters fall back safely.
         val videoSettings = VideoEncoderSettings.Builder()
             .setBitrate(targetVideoBitrateBps)
+            .setEncoderPerformanceParameters(
+                /* operatingRate = */ Short.MAX_VALUE.toInt(),
+                /* priority = */ 1
+            )
             .build()
         return DefaultEncoderFactory.Builder(context)
             .setRequestedVideoEncoderSettings(videoSettings)
+            .setEnableFallback(true)
             .build()
     }
 
     @Throws(IOException::class)
     private fun runTransformer(
         outputFile: File,
+        remotePaths: List<Path> = emptyList(),
         configureBuilder: Transformer.Builder.() -> Unit,
         start: (Transformer) -> Unit,
         onProgress: (Int) -> Unit,
-        diagnostics: VideoEditDiagnosticSession? = null
+        diagnostics: VideoEditDiagnosticSession? = null,
+        streamableOutput: Boolean = true,
+        enableDebugTrace: Boolean = false
     ) {
         val thread = HandlerThread("VFilesVideoTransform")
         thread.start()
@@ -749,19 +765,33 @@ class VideoTransformEngine(private val context: Context) {
         val errorRef = AtomicReference<Throwable?>(null)
         val finished = AtomicBoolean(false)
         val transformerRef = AtomicReference<Transformer?>(null)
+        val managedRemoteFactory = createManagedRemoteFactory(remotePaths)
         val prevTracing = DebugTraceUtil.enableTracing
-        DebugTraceUtil.enableTracing = true
+        DebugTraceUtil.enableTracing = enableDebugTrace
 
         try {
             handler.post {
                 try {
                     val muxerFactory = TolerantMp4MuxerFactory(
+                        streamableOutput = streamableOutput,
                         onWarning = { msg -> diagnostics?.recordWarning("MUXER: $msg") }
                     )
                     val builder = Transformer.Builder(context)
                         .setLooper(thread.looper)
                         .setMuxerFactory(muxerFactory)
                         .setMaxDelayBetweenMuxerSamplesMs(MAX_DELAY_BETWEEN_MUXER_SAMPLES_MS)
+                        .apply {
+                            if (managedRemoteFactory != null) {
+                                setAssetLoaderFactory(
+                                    ExoPlayerAssetLoader.Factory(
+                                        context,
+                                        DefaultDecoderFactory.Builder(context).build(),
+                                        Clock.DEFAULT,
+                                        DefaultMediaSourceFactory(managedRemoteFactory)
+                                    )
+                                )
+                            }
+                        }
                         .addListener(object : Transformer.Listener {
                             override fun onCompleted(
                                 composition: Composition,
@@ -846,6 +876,8 @@ class VideoTransformEngine(private val context: Context) {
         } finally {
             DebugTraceUtil.enableTracing = prevTracing
             thread.quitSafely()
+            runCatching { thread.join(2_000L) }
+            runCatching { managedRemoteFactory?.close() }
         }
     }
 

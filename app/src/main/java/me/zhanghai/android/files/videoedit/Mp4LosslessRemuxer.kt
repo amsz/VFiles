@@ -19,10 +19,10 @@ import androidx.media3.container.MdtaMetadataEntry
 import androidx.media3.container.Mp4LocationData
 import androidx.media3.container.Mp4OrientationData
 import androidx.media3.container.Mp4TimestampData
+import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.ContentDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.FileDataSource
 import androidx.media3.extractor.DefaultExtractorInput
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorOutput
@@ -34,15 +34,14 @@ import androidx.media3.extractor.mp4.Mp4Extractor
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.muxer.BufferInfo
 import androidx.media3.muxer.Mp4Muxer
-import androidx.media3.muxer.SeekableMuxerOutput
 import java8.nio.file.Path
 import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.provider.linux.isLinuxPath
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 
 enum class FastTrimIncompatibleReason {
@@ -72,6 +71,16 @@ data class FastMergeCheckResult(
 )
 
 /**
+ * Opaque per-clip header snapshot returned by [Mp4LosslessRemuxer.inspectClipForFastMerge] so
+ * UI screens (e.g. merge reorder) can evaluate fast-merge compatibility purely in memory without
+ * re-reading files from disk.
+ */
+class FastMergeClipHeader internal constructor(
+    internal val info: Mp4LosslessRemuxer.Mp4TrackHeaderInfo?,
+    internal val failureReason: FastMergeIncompatibleReason?
+)
+
+/**
  * Pure lossless MP4/MOV/M4V remuxer built on Media3 [Mp4Extractor] + [Mp4Muxer].
  *
  * Preserves original bitstreams byte-for-byte without decoding or re-encoding:
@@ -83,7 +92,9 @@ data class FastMergeCheckResult(
 @OptIn(UnstableApi::class)
 object Mp4LosslessRemuxer {
 
-    private data class Mp4TrackHeaderInfo(
+    private const val SHORT_TRACK_TAIL_TOLERANCE_US = 1_000_000L
+
+    internal data class Mp4TrackHeaderInfo(
         val videoFormat: Format,
         val audioFormat: Format?,
         val durationUs: Long,
@@ -100,8 +111,14 @@ object Mp4LosslessRemuxer {
     private fun inputFromFile(file: File): RemuxInput = RemuxInput(
         uri = Uri.fromFile(file),
         knownLength = file.length(),
-        openDataSource = { FileDataSource() },
-        releaseDataSource = { runCatching { it.close() } }
+        openDataSource = { BufferedFileDataSource(file) },
+        releaseDataSource = { ds ->
+            if (ds is BufferedFileDataSource) {
+                ds.release()
+            } else {
+                runCatching { ds.close() }
+            }
+        }
     )
 
     private fun inputFromPath(path: Path): RemuxInput {
@@ -188,24 +205,23 @@ object Mp4LosslessRemuxer {
         if (paths.isEmpty()) return false
         var baseAudio: Format? = null
         for (path in paths) {
-            val header = try {
-                readHeader(inputFromPath(path))
+            val audio = try {
+                readAudioOnlyHeader(inputFromPath(path)).first
             } catch (_: Exception) {
                 try {
                     val uri = path.fileProviderUri
-                    readHeader(
+                    readAudioOnlyHeader(
                         RemuxInput(
                             uri = uri,
                             knownLength = C.LENGTH_UNSET.toLong(),
                             openDataSource = { ContentDataSource(context) },
                             releaseDataSource = { runCatching { it.close() } }
                         )
-                    )
+                    ).first
                 } catch (_: Exception) {
                     return false
                 }
             }
-            val audio = header.audioFormat ?: return false
             if (audio.sampleMimeType != MimeTypes.AUDIO_AAC) return false
             if (baseAudio == null) {
                 baseAudio = audio
@@ -247,9 +263,12 @@ object Mp4LosslessRemuxer {
         var fos: FileOutputStream? = null
         try {
             fos = FileOutputStream(outputFile)
-            val localMuxer = Mp4Muxer.Builder(SeekableMuxerOutput.of(fos))
+            // Single-threaded synchronous remux with default sampleBatchingEnabled=false writes
+            // each sample immediately inside writeSampleData(), so copying into DirectByteBuffers
+            // is unnecessary overhead.
+            val localMuxer = Mp4Muxer.Builder(BufferedSeekableMuxerOutput(fos))
                 .setAnnexBToAvccConverter(TolerantAnnexBToAvccConverter)
-                .setSampleCopyingEnabled(true)
+                .setSampleCopyingEnabled(false)
                 .setLastSampleDurationBehavior(
                     Mp4Muxer.LAST_SAMPLE_DURATION_BEHAVIOR_SET_FROM_END_OF_STREAM_BUFFER_OR_DUPLICATE_PREVIOUS
                 )
@@ -425,54 +444,88 @@ object Mp4LosslessRemuxer {
         }
     }
 
+    fun inspectClipForFastMerge(context: Context, path: Path): FastMergeClipHeader {
+        val header = try {
+            readHeader(inputFromPath(path))
+        } catch (_: NotMp4Exception) {
+            return FastMergeClipHeader(null, FastMergeIncompatibleReason.NOT_MP4)
+        } catch (_: Exception) {
+            try {
+                val uri = path.fileProviderUri
+                readHeader(
+                    RemuxInput(
+                        uri = uri,
+                        knownLength = C.LENGTH_UNSET.toLong(),
+                        openDataSource = { ContentDataSource(context) },
+                        releaseDataSource = { runCatching { it.close() } }
+                    )
+                )
+            } catch (_: NotMp4Exception) {
+                return FastMergeClipHeader(null, FastMergeIncompatibleReason.NOT_MP4)
+            } catch (_: Exception) {
+                return FastMergeClipHeader(null, FastMergeIncompatibleReason.INSPECT_FAILED)
+            }
+        }
+        return FastMergeClipHeader(header, null)
+    }
+
+    fun inspectClipForFastMerge(file: File): FastMergeClipHeader {
+        val header = try {
+            readHeader(inputFromFile(file))
+        } catch (_: NotMp4Exception) {
+            return FastMergeClipHeader(null, FastMergeIncompatibleReason.NOT_MP4)
+        } catch (_: Exception) {
+            return FastMergeClipHeader(null, FastMergeIncompatibleReason.INSPECT_FAILED)
+        }
+        return FastMergeClipHeader(header, null)
+    }
+
+    @JvmName("checkFastMergeSupportHeaders")
+    fun checkFastMergeSupport(headers: List<FastMergeClipHeader>): FastMergeCheckResult {
+        if (headers.size < 2) {
+            return FastMergeCheckResult(false, FastMergeIncompatibleReason.TOO_FEW_CLIPS)
+        }
+        val infos = ArrayList<Mp4TrackHeaderInfo>(headers.size)
+        for (clip in headers) {
+            if (clip.failureReason != null || clip.info == null) {
+                return FastMergeCheckResult(
+                    false,
+                    clip.failureReason ?: FastMergeIncompatibleReason.INSPECT_FAILED
+                )
+            }
+            infos.add(clip.info)
+        }
+        return checkHeadersCompatible(infos)
+    }
+
     fun checkFastMergeSupport(context: Context, paths: List<Path>): FastMergeCheckResult {
         if (paths.size < 2) {
             return FastMergeCheckResult(false, FastMergeIncompatibleReason.TOO_FEW_CLIPS)
         }
-        val headers = ArrayList<Mp4TrackHeaderInfo>(paths.size)
+        val headers = ArrayList<FastMergeClipHeader>(paths.size)
         for (path in paths) {
-            val header = try {
-                readHeader(inputFromPath(path))
-            } catch (_: NotMp4Exception) {
-                return FastMergeCheckResult(false, FastMergeIncompatibleReason.NOT_MP4)
-            } catch (_: Exception) {
-                try {
-                    val uri = path.fileProviderUri
-                    readHeader(
-                        RemuxInput(
-                            uri = uri,
-                            knownLength = C.LENGTH_UNSET.toLong(),
-                            openDataSource = { ContentDataSource(context) },
-                            releaseDataSource = { runCatching { it.close() } }
-                        )
-                    )
-                } catch (_: NotMp4Exception) {
-                    return FastMergeCheckResult(false, FastMergeIncompatibleReason.NOT_MP4)
-                } catch (_: Exception) {
-                    return FastMergeCheckResult(false, FastMergeIncompatibleReason.INSPECT_FAILED)
-                }
+            val inspected = inspectClipForFastMerge(context, path)
+            if (inspected.failureReason != null) {
+                return FastMergeCheckResult(false, inspected.failureReason)
             }
-            headers.add(header)
+            headers.add(inspected)
         }
-        return checkHeadersCompatible(headers)
+        return checkFastMergeSupport(headers)
     }
 
     fun checkFastMergeSupport(files: List<File>): FastMergeCheckResult {
         if (files.size < 2) {
             return FastMergeCheckResult(false, FastMergeIncompatibleReason.TOO_FEW_CLIPS)
         }
-        val headers = ArrayList<Mp4TrackHeaderInfo>(files.size)
+        val headers = ArrayList<FastMergeClipHeader>(files.size)
         for (file in files) {
-            val header = try {
-                readHeader(inputFromFile(file))
-            } catch (_: NotMp4Exception) {
-                return FastMergeCheckResult(false, FastMergeIncompatibleReason.NOT_MP4)
-            } catch (_: Exception) {
-                return FastMergeCheckResult(false, FastMergeIncompatibleReason.INSPECT_FAILED)
+            val inspected = inspectClipForFastMerge(file)
+            if (inspected.failureReason != null) {
+                return FastMergeCheckResult(false, inspected.failureReason)
             }
-            headers.add(header)
+            headers.add(inspected)
         }
-        return checkHeadersCompatible(headers)
+        return checkFastMergeSupport(headers)
     }
 
     @Throws(IOException::class)
@@ -608,9 +661,9 @@ object Mp4LosslessRemuxer {
         var fos: FileOutputStream? = null
         try {
             fos = FileOutputStream(outputFile)
-            val localMuxer = Mp4Muxer.Builder(SeekableMuxerOutput.of(fos))
+            val localMuxer = Mp4Muxer.Builder(BufferedSeekableMuxerOutput(fos))
                 .setAnnexBToAvccConverter(TolerantAnnexBToAvccConverter)
-                .setSampleCopyingEnabled(true)
+                .setSampleCopyingEnabled(false)
                 .setLastSampleDurationBehavior(
                     Mp4Muxer.LAST_SAMPLE_DURATION_BEHAVIOR_SET_FROM_END_OF_STREAM_BUFFER_OR_DUPLICATE_PREVIOUS
                 )
@@ -959,9 +1012,26 @@ object Mp4LosslessRemuxer {
                 }
             }
 
+            var primaryVideoTrack: RemuxTrack? = null
+            var primaryAudioTrack: RemuxTrack? = null
+
             fun onSampleReady(track: RemuxTrack, data: ByteArray, size: Int, timeUs: Long, flags: Int) {
                 if (!muxerReady || size <= 0) return
                 if (track.trackType != C.TRACK_TYPE_VIDEO && track.trackType != C.TRACK_TYPE_AUDIO) return
+                // Stop early if one track ended shorter than effectiveEndUs (e.g. short audio
+                // track in a long video when trimming the beginning), once the active track has
+                // progressed well past the trim end (1s interleave tolerance).
+                if (videoAnchorUs != C.TIME_UNSET &&
+                    effectiveEndUs != Long.MAX_VALUE &&
+                    timeUs > effectiveEndUs + SHORT_TRACK_TAIL_TOLERANCE_US
+                ) {
+                    if (primaryVideoTrack?.finished == true) {
+                        primaryAudioTrack?.finished = true
+                    }
+                    if (primaryAudioTrack?.finished == true) {
+                        primaryVideoTrack?.finished = true
+                    }
+                }
                 if (track.finished) return
 
                 if (track.trackType == C.TRACK_TYPE_VIDEO) {
@@ -1105,10 +1175,13 @@ object Mp4LosslessRemuxer {
                 )
             }
 
+            primaryVideoTrack = videoTrack
+            primaryAudioTrack = audioTrack
+
             fos = FileOutputStream(outputFile)
-            val localMuxer = Mp4Muxer.Builder(SeekableMuxerOutput.of(fos))
+            val localMuxer = Mp4Muxer.Builder(BufferedSeekableMuxerOutput(fos))
                 .setAnnexBToAvccConverter(TolerantAnnexBToAvccConverter)
-                .setSampleCopyingEnabled(true)
+                .setSampleCopyingEnabled(false)
                 .setLastSampleDurationBehavior(
                     Mp4Muxer.LAST_SAMPLE_DURATION_BEHAVIOR_SET_FROM_END_OF_STREAM_BUFFER_OR_DUPLICATE_PREVIOUS
                 )
@@ -1258,8 +1331,12 @@ object Mp4LosslessRemuxer {
                 }
             }
 
-            val audioFormat = tracks.values.firstOrNull { it.trackType == C.TRACK_TYPE_AUDIO }?.format
-                ?: throw IOException("No audio track found")
+            val audioFormat = tracks.values.firstOrNull {
+                it.trackType == C.TRACK_TYPE_AUDIO &&
+                    it.format?.sampleMimeType in Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES
+            }?.format ?: tracks.values.firstOrNull {
+                it.trackType == C.TRACK_TYPE_AUDIO && it.format?.sampleMimeType != null
+            }?.format ?: throw IOException("No audio track found")
             val durationUs = checkNotNull(seekMap).durationUs
                 .takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
             return audioFormat to durationUs
@@ -1468,12 +1545,119 @@ object Mp4LosslessRemuxer {
         ) = Unit
     }
 
+    /**
+     * Read-ahead buffered local file [DataSource] that coalesces hundreds of thousands of small
+     * per-frame extractor reads into large 512 KiB sequential reads and reuses the open
+     * [RandomAccessFile] across seek-induced [close]/[open] calls.
+     */
+    private class BufferedFileDataSource(
+        private val file: File,
+        bufferSize: Int = 512 * 1024
+    ) : BaseDataSource(/* isNetwork = */ false) {
+        private var raf: RandomAccessFile? = null
+        private var fileSize: Long = -1L
+        private var openedUri: Uri? = null
+        private var opened = false
+
+        private val buffer = ByteArray(bufferSize)
+        private var bufferStartPos = -1L
+        private var bufferLength = 0
+        private var currentPos = 0L
+        private var bytesRemaining = 0L
+
+        @Throws(IOException::class)
+        override fun open(dataSpec: DataSpec): Long {
+            openedUri = dataSpec.uri
+            transferInitializing(dataSpec)
+            val handle = ensureOpen()
+            if (fileSize < 0L) {
+                fileSize = handle.length()
+            }
+            val startPos = dataSpec.position
+            if (startPos < 0L || startPos > fileSize) {
+                throw IOException("Seek position $startPos out of bounds for size $fileSize")
+            }
+            currentPos = startPos
+            val available = fileSize - startPos
+            bytesRemaining = if (dataSpec.length == C.LENGTH_UNSET.toLong()) {
+                available
+            } else {
+                minOf(dataSpec.length, available)
+            }
+            opened = true
+            transferStarted(dataSpec)
+            return bytesRemaining
+        }
+
+        @Throws(IOException::class)
+        override fun read(target: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
+            val toRead = minOf(length.toLong(), bytesRemaining).toInt()
+            if (bufferLength <= 0 || currentPos < bufferStartPos || currentPos >= bufferStartPos + bufferLength) {
+                val handle = ensureOpen()
+                handle.seek(currentPos)
+                val maxRead = minOf(buffer.size.toLong(), fileSize - currentPos).toInt()
+                var filled = 0
+                while (filled < maxRead) {
+                    val n = handle.read(buffer, filled, maxRead - filled)
+                    if (n <= 0) break
+                    filled += n
+                }
+                bufferStartPos = currentPos
+                bufferLength = filled
+                if (filled <= 0) {
+                    bytesRemaining = 0L
+                    return C.RESULT_END_OF_INPUT
+                }
+            }
+            val bufOffset = (currentPos - bufferStartPos).toInt()
+            val copyLen = minOf(toRead, bufferLength - bufOffset)
+            System.arraycopy(buffer, bufOffset, target, offset, copyLen)
+            currentPos += copyLen
+            bytesRemaining -= copyLen
+            bytesTransferred(copyLen)
+            return copyLen
+        }
+
+        override fun getUri(): Uri? = openedUri
+
+        override fun close() {
+            val wasOpened = opened
+            opened = false
+            openedUri = null
+            if (wasOpened) {
+                transferEnded()
+            }
+        }
+
+        fun release() {
+            runCatching { close() }
+            val handle = raf
+            raf = null
+            bufferStartPos = -1L
+            bufferLength = 0
+            if (handle != null) {
+                runCatching { handle.close() }
+            }
+        }
+
+        @Throws(IOException::class)
+        private fun ensureOpen(): RandomAccessFile {
+            raf?.let { return it }
+            val handle = RandomAccessFile(file, "r")
+            raf = handle
+            return handle
+        }
+    }
+
     private class SampleCollectingTrackOutput(
         private val track: RemuxTrack,
         private val onSample: (RemuxTrack, ByteArray, Int, Long, Int) -> Unit
     ) : TrackOutput {
-        private val buffer = ExposedByteArrayOutputStream()
-        private val scratch = ByteArray(64 * 1024)
+        private var buf = ByteArray(256 * 1024)
+        private var count = 0
+        private val skipScratch = ByteArray(16 * 1024)
 
         override fun format(format: Format) {
             track.format = format
@@ -1485,27 +1669,29 @@ object Mp4LosslessRemuxer {
             allowEndOfInput: Boolean,
             sampleDataPart: Int
         ): Int {
-            val toRead = minOf(length, scratch.size)
-            val bytesRead = input.read(scratch, 0, toRead)
+            if (sampleDataPart != TrackOutput.SAMPLE_DATA_PART_MAIN) {
+                val read = input.read(skipScratch, 0, minOf(length, skipScratch.size))
+                if (read == C.RESULT_END_OF_INPUT) {
+                    if (allowEndOfInput) return C.RESULT_END_OF_INPUT
+                    throw IOException("Unexpected EOF skipping non-main sample data")
+                }
+                return read
+            }
+            ensureCapacity(count + length)
+            val bytesRead = input.read(buf, count, length)
             if (bytesRead == C.RESULT_END_OF_INPUT) {
                 if (allowEndOfInput) return C.RESULT_END_OF_INPUT
                 throw IOException("Unexpected EOF reading sample data")
             }
-            if (sampleDataPart == TrackOutput.SAMPLE_DATA_PART_MAIN) {
-                buffer.write(scratch, 0, bytesRead)
-            }
+            count += bytesRead
             return bytesRead
         }
 
         override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
             if (sampleDataPart == TrackOutput.SAMPLE_DATA_PART_MAIN) {
-                var remaining = length
-                while (remaining > 0) {
-                    val chunk = minOf(remaining, scratch.size)
-                    data.readBytes(scratch, 0, chunk)
-                    buffer.write(scratch, 0, chunk)
-                    remaining -= chunk
-                }
+                ensureCapacity(count + length)
+                data.readBytes(buf, count, length)
+                count += length
             } else {
                 data.skipBytes(length)
             }
@@ -1518,22 +1704,27 @@ object Mp4LosslessRemuxer {
             offset: Int,
             cryptoData: TrackOutput.CryptoData?
         ) {
-            val totalWritten = buffer.size()
+            val totalWritten = count
             val sampleLen = minOf(size, totalWritten)
             val startOffset = (totalWritten - sampleLen - offset).coerceAtLeast(0)
             if (sampleLen > 0) {
                 val sampleBytes = if (startOffset == 0) {
-                    buffer.backingArray()
+                    buf
                 } else {
-                    buffer.backingArray().copyOfRange(startOffset, startOffset + sampleLen)
+                    buf.copyOfRange(startOffset, startOffset + sampleLen)
                 }
                 onSample(track, sampleBytes, sampleLen, timeUs, flags)
             }
-            buffer.reset()
+            count = 0
         }
-    }
 
-    private class ExposedByteArrayOutputStream : ByteArrayOutputStream(256 * 1024) {
-        fun backingArray(): ByteArray = buf
+        private fun ensureCapacity(minCapacity: Int) {
+            if (minCapacity <= buf.size) return
+            var newSize = buf.size shl 1
+            while (newSize < minCapacity) {
+                newSize = newSize shl 1
+            }
+            buf = buf.copyOf(newSize)
+        }
     }
 }

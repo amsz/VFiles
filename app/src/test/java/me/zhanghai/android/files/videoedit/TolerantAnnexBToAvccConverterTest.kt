@@ -125,6 +125,29 @@ class TolerantAnnexBToAvccConverterTest {
     }
 
     @Test
+    fun skipScannerMatchesDirectAndHeapBuffersWithEdgeZeroPatterns() {
+        val sample = byteArrayOf(
+            0x00, 0x00, 0x00, 0x01, 0x67, 0x00, 0x01, 0x00, 0x00, 0x02,
+            0x00, 0x00, 0x01, 0x68, 0x00, 0x00, 0x00, 0x03, 0x00,
+            0x00, 0x00, 0x00, 0x01, 0x65, 0xAA.toByte(), 0x00, 0x01
+        )
+        val expected = byteArrayOf(
+            0x00, 0x00, 0x00, 0x06, 0x67, 0x00, 0x01, 0x00, 0x00, 0x02,
+            0x00, 0x00, 0x00, 0x05, 0x68, 0x00, 0x00, 0x00, 0x03,
+            0x00, 0x00, 0x00, 0x04, 0x65, 0xAA.toByte(), 0x00, 0x01
+        )
+
+        val heapBuf = ByteBuffer.wrap(sample.copyOf())
+        assertArrayEquals(expected, TolerantAnnexBToAvccConverter.process(heapBuf).toByteArray())
+
+        val directBuf = ByteBuffer.allocateDirect(sample.size).apply {
+            put(sample)
+            flip()
+        }
+        assertArrayEquals(expected, TolerantAnnexBToAvccConverter.process(directBuf).toByteArray())
+    }
+
+    @Test
     fun handlesEmptyBufferSafely() {
         val empty = ByteBuffer.allocate(0)
         val out = TolerantAnnexBToAvccConverter.process(empty)

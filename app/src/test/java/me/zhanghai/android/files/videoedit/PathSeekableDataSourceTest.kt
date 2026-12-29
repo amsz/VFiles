@@ -9,6 +9,7 @@ import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import java8.nio.channels.SeekableByteChannel
 import java8.nio.file.Paths
@@ -165,5 +166,62 @@ class PathSeekableDataSourceTest {
         } finally {
             ds.release()
         }
+    }
+
+    @Test
+    fun managedFactoryReusesChannelPerDataSourceAndReleasesAllOnClose() {
+        val payload = ByteArray(512) { (it * 3 + 1).toByte() }
+        val path = Paths.get("/virtual/remote_clip.mp4")
+        val uri = Uri.parse("vfiles-stream://remote_clip")
+        val openedChannels = mutableListOf<InMemorySeekableByteChannel>()
+        val unusedFallback = DataSource.Factory {
+            throw AssertionError("Fallback factory should not be called for mapped URI")
+        }
+
+        val factory = PathSeekableDataSource.managedFactoryFor(
+            uriToPath = mapOf(uri to path),
+            fallbackFactory = unusedFallback,
+            bufferSize = 128,
+            channelOpener = {
+                InMemorySeekableByteChannel(payload).also { openedChannels.add(it) }
+            }
+        )
+
+        val ds1 = factory.createDataSource()
+        val ds2 = factory.createDataSource()
+        try {
+            // Multiple seeks on ds1 should reuse a single underlying SeekableByteChannel.
+            ds1.open(DataSpec(uri, 0L, 32L))
+            val a = ByteArray(32)
+            assertEquals(32, ds1.read(a, 0, 32))
+            assertArrayEquals(payload.copyOfRange(0, 32), a)
+            ds1.close()
+
+            ds1.open(DataSpec(uri, 256L, 32L))
+            val b = ByteArray(32)
+            assertEquals(32, ds1.read(b, 0, 32))
+            assertArrayEquals(payload.copyOfRange(256, 288), b)
+            ds1.close()
+
+            assertEquals("Single reader seeks should open only 1 channel", 1, openedChannels.size)
+            assertTrue("Channel should stay open until factory.close()", openedChannels[0].isOpen)
+
+            // A second independent DataSource gets its own channel so concurrent readers never race.
+            ds2.open(DataSpec(uri, 100L, 16L))
+            val c = ByteArray(16)
+            assertEquals(16, ds2.read(c, 0, 16))
+            assertArrayEquals(payload.copyOfRange(100, 116), c)
+            ds2.close()
+
+            assertEquals("Independent reader should have its own channel", 2, openedChannels.size)
+            assertTrue(openedChannels[1].isOpen)
+        } finally {
+            factory.close()
+        }
+
+        assertTrue(
+            "All underlying channels must be closed on factory.close()",
+            openedChannels.all { !it.isOpen && it.closeCalls == 1 }
+        )
     }
 }
