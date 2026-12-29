@@ -18,6 +18,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
@@ -192,20 +193,14 @@ class VideoTransformEngine(private val context: Context) {
 
             // Fallback for non-MP4 containers (e.g. MKV/WebM/AVI): use Media3 hardware re-encode
             // with HDR->SDR tone-mapping so HDR inputs never suffer hardware HDR color shift.
-            val edited = EditedMediaItem.Builder(mediaItem).build()
-            val composition = Composition.Builder(buildSequence(listOf(edited), meta.hasAudio))
-                .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
-                .build()
-            runTransformer(
+            runSingleItemTransformerWithSplitFallback(
+                inputPath = inputPath,
+                mediaItem = mediaItem,
+                audioProcessors = emptyList(),
+                videoEffects = emptyList(),
+                hasAudio = meta.hasAudio,
                 outputFile = outputFile,
-                configureBuilder = {
-                    configureRemoteStreamingIfNeeded(listOf(inputPath))
-                    setVideoMimeType(MimeTypes.VIDEO_H264)
-                    setAudioMimeType(MimeTypes.AUDIO_AAC)
-                },
-                start = { transformer ->
-                    transformer.start(composition, outputFile.absolutePath)
-                },
+                targetBitrate = null,
                 onProgress = onProgress,
                 diagnostics = diagnostics
             )
@@ -233,24 +228,14 @@ class VideoTransformEngine(private val context: Context) {
         )
         val presentation = Presentation.createForShortSide(shortSide)
             .copyWithUnsetSideRoundedTo(2)
-        val edited = EditedMediaItem.Builder(mediaItem)
-            .setEffects(Effects(emptyList(), listOf<Effect>(presentation)))
-            .build()
-        val composition = Composition.Builder(buildSequence(listOf(edited), meta.hasAudio))
-            .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
-            .build()
-
-        runTransformer(
+        runSingleItemTransformerWithSplitFallback(
+            inputPath = inputPath,
+            mediaItem = mediaItem,
+            audioProcessors = emptyList(),
+            videoEffects = listOf<Effect>(presentation),
+            hasAudio = meta.hasAudio,
             outputFile = outputFile,
-            configureBuilder = {
-                configureRemoteStreamingIfNeeded(listOf(inputPath))
-                setVideoMimeType(MimeTypes.VIDEO_H264)
-                setAudioMimeType(MimeTypes.AUDIO_AAC)
-                setEncoderFactory(buildEncoderFactory(targetBitrate))
-            },
-            start = { transformer ->
-                transformer.start(composition, outputFile.absolutePath)
-            },
+            targetBitrate = targetBitrate,
             onProgress = onProgress,
             diagnostics = diagnostics
         )
@@ -339,24 +324,14 @@ class VideoTransformEngine(private val context: Context) {
             Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_SCALE_TO_FIT)
         )
         val mediaItem = MediaItem.fromUri(resolveInputUri(inputPath))
-        val edited = EditedMediaItem.Builder(mediaItem)
-            .setEffects(Effects(emptyList(), effects))
-            .build()
-        val composition = Composition.Builder(buildSequence(listOf(edited), meta.hasAudio))
-            .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
-            .build()
-
-        runTransformer(
+        runSingleItemTransformerWithSplitFallback(
+            inputPath = inputPath,
+            mediaItem = mediaItem,
+            audioProcessors = emptyList(),
+            videoEffects = effects,
+            hasAudio = meta.hasAudio,
             outputFile = outputFile,
-            configureBuilder = {
-                configureRemoteStreamingIfNeeded(listOf(inputPath))
-                setVideoMimeType(MimeTypes.VIDEO_H264)
-                setAudioMimeType(MimeTypes.AUDIO_AAC)
-                setEncoderFactory(buildEncoderFactory(targetBitrate))
-            },
-            start = { transformer ->
-                transformer.start(composition, outputFile.absolutePath)
-            },
+            targetBitrate = targetBitrate,
             onProgress = onProgress,
             diagnostics = diagnostics
         )
@@ -391,24 +366,14 @@ class VideoTransformEngine(private val context: Context) {
             Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_SCALE_TO_FIT)
         )
         val mediaItem = MediaItem.fromUri(resolveInputUri(inputPath))
-        val edited = EditedMediaItem.Builder(mediaItem)
-            .setEffects(Effects(emptyList(), effects))
-            .build()
-        val composition = Composition.Builder(buildSequence(listOf(edited), meta.hasAudio))
-            .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
-            .build()
-
-        runTransformer(
+        runSingleItemTransformerWithSplitFallback(
+            inputPath = inputPath,
+            mediaItem = mediaItem,
+            audioProcessors = emptyList(),
+            videoEffects = effects,
+            hasAudio = meta.hasAudio,
             outputFile = outputFile,
-            configureBuilder = {
-                configureRemoteStreamingIfNeeded(listOf(inputPath))
-                setVideoMimeType(MimeTypes.VIDEO_H264)
-                setAudioMimeType(MimeTypes.AUDIO_AAC)
-                setEncoderFactory(buildEncoderFactory(targetBitrate))
-            },
-            start = { transformer ->
-                transformer.start(composition, outputFile.absolutePath)
-            },
+            targetBitrate = targetBitrate,
             onProgress = onProgress,
             diagnostics = diagnostics
         )
@@ -478,6 +443,11 @@ class VideoTransformEngine(private val context: Context) {
         val canTranscodePerClipAndConcat = allHaveAudio || noneHaveAudio
 
         if (canTranscodePerClipAndConcat) {
+            val transmuxAudio = allHaveAudio &&
+                Mp4LosslessRemuxer.canTransmuxAudioAcrossClips(context, inputPaths)
+            diagnostics?.recordEvent(
+                "slowMerge per-clip strategy(transmuxAudio=$transmuxAudio, allHaveAudio=$allHaveAudio)"
+            )
             val partBaseDir = outputFile.parentFile?.takeIf { it.isDirectory && it.canWrite() }
                 ?: context.cacheDir
             val partsDir = File(partBaseDir, ".vfiles_merge_parts_${System.nanoTime()}")
@@ -495,33 +465,23 @@ class VideoTransformEngine(private val context: Context) {
                         val partFile = File(partsDir, "part_$index.mp4")
                         diagnostics?.recordEvent(
                             "slowMerge part[$index/${inputPaths.size}] start: " +
-                                "${clipMeta.displayWidth}x${clipMeta.displayHeight} -> ${targetW}x${targetH}"
+                                "${clipMeta.displayWidth}x${clipMeta.displayHeight} -> ${targetW}x${targetH} " +
+                                "(transmuxAudio=$transmuxAudio)"
                         )
-                        val audioProcessors = if (clipMeta.hasAudio) {
+                        val audioProcessors: List<AudioProcessor> = if (clipMeta.hasAudio && !transmuxAudio) {
                             listOf(SonicAudioProcessor().apply { setOutputSampleRateHz(48_000) })
                         } else {
                             emptyList()
                         }
-                        val edited = EditedMediaItem.Builder(MediaItem.fromUri(resolveInputUri(path)))
-                            .setEffects(Effects(audioProcessors, listOf<Effect>(sharedPresentation)))
-                            .build()
-                        val composition = Composition.Builder(
-                            buildSequence(listOf(edited), clipMeta.hasAudio)
-                        )
-                            .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
-                            .build()
                         val baseStartMs = completedDurationMs
-                        runTransformer(
+                        runSingleItemTransformerWithSplitFallback(
+                            inputPath = path,
+                            mediaItem = MediaItem.fromUri(resolveInputUri(path)),
+                            audioProcessors = audioProcessors,
+                            videoEffects = listOf<Effect>(sharedPresentation),
+                            hasAudio = clipMeta.hasAudio,
                             outputFile = partFile,
-                            configureBuilder = {
-                                configureRemoteStreamingIfNeeded(listOf(path))
-                                setVideoMimeType(MimeTypes.VIDEO_H264)
-                                setAudioMimeType(MimeTypes.AUDIO_AAC)
-                                setEncoderFactory(buildEncoderFactory(targetBitrate))
-                            },
-                            start = { transformer ->
-                                transformer.start(composition, partFile.absolutePath)
-                            },
+                            targetBitrate = targetBitrate,
                             onProgress = { partPct ->
                                 val weighted = baseStartMs + (clipDurationMs * partPct.coerceIn(0, 100)) / 100L
                                 val overall = ((weighted * 92L) / totalDurationMs).toInt().coerceIn(0, 92)
@@ -612,6 +572,148 @@ class VideoTransformEngine(private val context: Context) {
             diagnostics = diagnostics
         )
     }
+
+    /**
+     * Runs a single-item Media3 [Transformer] export, and if Media3 aborts with
+     * [ExportException.ERROR_CODE_MUXING_TIMEOUT] on a dual-track A/V source (typically caused by
+     * audio PTS gaps triggering MuxerWrapper's 500ms interleaving deadlock), automatically falls
+     * back to independent video-only + audio-only single-track transcodes followed by lossless
+     * A/V muxing.
+     */
+    @Throws(IOException::class)
+    private fun runSingleItemTransformerWithSplitFallback(
+        inputPath: Path,
+        mediaItem: MediaItem,
+        audioProcessors: List<AudioProcessor>,
+        videoEffects: List<Effect>,
+        hasAudio: Boolean,
+        outputFile: File,
+        targetBitrate: Int?,
+        onProgress: (Int) -> Unit,
+        diagnostics: VideoEditDiagnosticSession?
+    ) {
+        val editedBuilder = EditedMediaItem.Builder(mediaItem)
+        if (audioProcessors.isNotEmpty() || videoEffects.isNotEmpty()) {
+            editedBuilder.setEffects(Effects(audioProcessors, videoEffects))
+        }
+        val composition = Composition.Builder(buildSequence(listOf(editedBuilder.build()), hasAudio))
+            .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
+            .build()
+
+        try {
+            runTransformer(
+                outputFile = outputFile,
+                configureBuilder = {
+                    configureRemoteStreamingIfNeeded(listOf(inputPath))
+                    setVideoMimeType(MimeTypes.VIDEO_H264)
+                    setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    if (targetBitrate != null) {
+                        setEncoderFactory(buildEncoderFactory(targetBitrate))
+                    }
+                },
+                start = { transformer ->
+                    transformer.start(composition, outputFile.absolutePath)
+                },
+                onProgress = onProgress,
+                diagnostics = diagnostics
+            )
+            return
+        } catch (e: InterruptedIOException) {
+            throw e
+        } catch (e: Exception) {
+            if (!hasAudio || !isMuxingTimeoutError(e)) {
+                throw e
+            }
+            Log.w(TAG, "Muxing timeout on A/V transform; retrying with split single-track A/V transcode", e)
+            diagnostics?.recordFallback("muxing_timeout_split_av", e)
+            outputFile.delete()
+        }
+
+        val splitBaseDir = outputFile.parentFile?.takeIf { it.isDirectory && it.canWrite() }
+            ?: context.cacheDir
+        val splitDir = File(splitBaseDir, ".vfiles_split_av_${System.nanoTime()}")
+        if (!splitDir.mkdirs() && !splitDir.isDirectory) {
+            throw IOException("Failed to create temp directory for split A/V transform: $splitDir")
+        }
+        try {
+            val videoOnlyFile = File(splitDir, "video_only.mp4")
+            val audioOnlyFile = File(splitDir, "audio_only.mp4")
+
+            // 1. Video-only pass (0..80%): single track cannot deadlock MuxerWrapper interleaving.
+            val videoItem = EditedMediaItem.Builder(mediaItem)
+                .setRemoveAudio(true)
+                .apply {
+                    if (videoEffects.isNotEmpty()) {
+                        setEffects(Effects(emptyList(), videoEffects))
+                    }
+                }
+                .build()
+            val videoComposition = Composition.Builder(
+                EditedMediaItemSequence.withVideoFrom(listOf(videoItem))
+            )
+                .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
+                .build()
+            diagnostics?.recordEvent("splitAV step 1/3: video-only transcode")
+            runTransformer(
+                outputFile = videoOnlyFile,
+                configureBuilder = {
+                    configureRemoteStreamingIfNeeded(listOf(inputPath))
+                    setVideoMimeType(MimeTypes.VIDEO_H264)
+                    if (targetBitrate != null) {
+                        setEncoderFactory(buildEncoderFactory(targetBitrate))
+                    }
+                },
+                start = { transformer ->
+                    transformer.start(videoComposition, videoOnlyFile.absolutePath)
+                },
+                onProgress = { pct -> onProgress((pct.coerceIn(0, 100) * 80) / 100) },
+                diagnostics = diagnostics
+            )
+
+            // 2. Audio-only pass (80..95%): single track cannot deadlock MuxerWrapper interleaving.
+            val audioItem = EditedMediaItem.Builder(mediaItem)
+                .setRemoveVideo(true)
+                .apply {
+                    if (audioProcessors.isNotEmpty()) {
+                        setEffects(Effects(audioProcessors, emptyList()))
+                    }
+                }
+                .build()
+            val audioComposition = Composition.Builder(
+                EditedMediaItemSequence.withAudioFrom(listOf(audioItem))
+            ).build()
+            diagnostics?.recordEvent("splitAV step 2/3: audio-only transcode")
+            runTransformer(
+                outputFile = audioOnlyFile,
+                configureBuilder = {
+                    configureRemoteStreamingIfNeeded(listOf(inputPath))
+                    setAudioMimeType(MimeTypes.AUDIO_AAC)
+                },
+                start = { transformer ->
+                    transformer.start(audioComposition, audioOnlyFile.absolutePath)
+                },
+                onProgress = { pct -> onProgress(80 + (pct.coerceIn(0, 100) * 15) / 100) },
+                diagnostics = diagnostics
+            )
+
+            // 3. Lossless A/V mux (95..100%).
+            diagnostics?.recordEvent("splitAV step 3/3: lossless A/V mux")
+            Mp4LosslessRemuxer.muxVideoAndAudio(
+                videoFile = videoOnlyFile,
+                audioFile = audioOnlyFile,
+                outputFile = outputFile,
+                onProgress = { pct -> onProgress(95 + (pct.coerceIn(0, 100) * 5) / 100) }
+            )
+            onProgress(100)
+        } finally {
+            runCatching { splitDir.deleteRecursively() }
+        }
+    }
+
+    private fun isMuxingTimeoutError(error: Throwable): Boolean =
+        generateSequence<Throwable>(error) { it.cause }
+            .filterIsInstance<ExportException>()
+            .any { it.errorCode == ExportException.ERROR_CODE_MUXING_TIMEOUT }
 
     private fun buildSequence(
         items: List<EditedMediaItem>,
@@ -837,7 +939,7 @@ class VideoTransformEngine(private val context: Context) {
         private const val TAG = "VideoTransformEngine"
         private const val MIN_TRIM_DURATION_MS = 100L
         private const val END_OF_SOURCE_TOLERANCE_MS = 50L
-        private const val MAX_DELAY_BETWEEN_MUXER_SAMPLES_MS = 180_000L
+        private const val MAX_DELAY_BETWEEN_MUXER_SAMPLES_MS = 60_000L
 
         internal fun resolveSafeTrimRangeMs(
             startMs: Long,

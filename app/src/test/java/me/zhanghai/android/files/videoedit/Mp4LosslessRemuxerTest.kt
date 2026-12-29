@@ -5,6 +5,12 @@
 
 package me.zhanghai.android.files.videoedit
 
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.muxer.BufferInfo
+import androidx.media3.muxer.Mp4Muxer
+import androidx.media3.muxer.SeekableMuxerOutput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,9 +19,75 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
 
 @RunWith(RobolectricTestRunner::class)
 class Mp4LosslessRemuxerTest {
+
+    @Test
+    fun muxVideoAndAudioCombinesSeparateTracksLosslessly() {
+        val videoOnly = File.createTempFile("vfiles_vid_", ".mp4")
+        val audioOnly = File.createTempFile("vfiles_aud_", ".mp4")
+        val combined = File.createTempFile("vfiles_mux_", ".mp4")
+        try {
+            // Standard valid H.264 Baseline SPS (1280x720) + PPS
+            val sps = byteArrayOf(
+                0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xC0.toByte(), 0x1F,
+                0xD9.toByte(), 0x00, 0x50, 0x05, 0xBB.toByte(), 0x01, 0x10, 0x00,
+                0x00, 0x03, 0x00, 0x10, 0x00, 0x00, 0x03, 0x03,
+                0xC0.toByte(), 0xF1.toByte(), 0x83.toByte(), 0x19, 0x60
+            )
+            val pps = byteArrayOf(
+                0x00, 0x00, 0x00, 0x01, 0x68, 0xCE.toByte(), 0x38, 0x80.toByte()
+            )
+            val videoFormat = Format.Builder()
+                .setSampleMimeType(MimeTypes.VIDEO_H264)
+                .setWidth(1280)
+                .setHeight(720)
+                .setInitializationData(listOf(sps, pps))
+                .build()
+            FileOutputStream(videoOnly).use { fos ->
+                val muxer = Mp4Muxer.Builder(SeekableMuxerOutput.of(fos))
+                    .setAnnexBToAvccConverter(TolerantAnnexBToAvccConverter)
+                    .build()
+                val trackId = muxer.addTrack(videoFormat)
+                val idr = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x65, 0x88.toByte(), 0x84.toByte(), 0x21)
+                muxer.writeSampleData(trackId, ByteBuffer.wrap(idr), BufferInfo(0L, idr.size, C.BUFFER_FLAG_KEY_FRAME))
+                muxer.writeSampleData(trackId, ByteBuffer.wrap(idr), BufferInfo(33_333L, idr.size, 0))
+                muxer.close()
+            }
+
+            // Minimal AAC LC 48kHz stereo AudioSpecificConfig: 0x11, 0x90
+            val aacAsc = byteArrayOf(0x11, 0x90.toByte())
+            val audioFormat = Format.Builder()
+                .setSampleMimeType(MimeTypes.AUDIO_AAC)
+                .setSampleRate(48_000)
+                .setChannelCount(2)
+                .setInitializationData(listOf(aacAsc))
+                .build()
+            FileOutputStream(audioOnly).use { fos ->
+                val muxer = Mp4Muxer.Builder(SeekableMuxerOutput.of(fos)).build()
+                val trackId = muxer.addTrack(audioFormat)
+                val aacFrame = byteArrayOf(0x21, 0x10, 0x04, 0x60, 0x8C.toByte(), 0x1C)
+                muxer.writeSampleData(trackId, ByteBuffer.wrap(aacFrame), BufferInfo(0L, aacFrame.size, C.BUFFER_FLAG_KEY_FRAME))
+                muxer.writeSampleData(trackId, ByteBuffer.wrap(aacFrame), BufferInfo(21_333L, aacFrame.size, C.BUFFER_FLAG_KEY_FRAME))
+                muxer.close()
+            }
+
+            var lastProgress = -1
+            Mp4LosslessRemuxer.muxVideoAndAudio(videoOnly, audioOnly, combined) { lastProgress = it }
+
+            assertEquals(100, lastProgress)
+            assertTrue("Combined MP4 should be non-empty", combined.length() > 256L)
+            val check = Mp4LosslessRemuxer.checkFastTrimSupport(combined)
+            assertTrue("Combined MP4 should be valid for fast trim, got ${check.reason}", check.supported)
+        } finally {
+            videoOnly.delete()
+            audioOnly.delete()
+            combined.delete()
+        }
+    }
 
     @Test
     fun checkFastTrimSupportRejectsNonMp4MkvContainer() {
