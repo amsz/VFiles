@@ -147,4 +147,32 @@ class VideoOutputSizeEstimatorTest {
             VideoOutputSizeEstimator.estimateMerge(listOf(sample1080p), true, VideoQuality.MEDIUM)
         )
     }
+
+    @Test
+    fun estimateTrimSegmentsSumsKeptDurationAcrossMultipleSegments() {
+        // Two 15s segments out of 60s = 50% of 90MB = 45MB in quick mode.
+        val multiQuick = VideoOutputSizeEstimator.estimateTrimSegments(
+            metadata = sample1080p,
+            segments = listOf(VideoTrimSegment(0L, 15_000L), VideoTrimSegment(45_000L, 60_000L)),
+            quickMode = true,
+            quality = VideoQuality.MEDIUM
+        )!!
+        assertEquals(90_000_000L, multiQuick.sourceBytes)
+        assertEquals(45_000_000L, multiQuick.estimatedBytes)
+
+        val single30sSlow = VideoOutputSizeEstimator.estimateTrim(
+            metadata = sample1080p,
+            startMs = 0L,
+            endMs = 30_000L,
+            quickMode = false,
+            quality = VideoQuality.CLEAR
+        )!!
+        val multi30sSlow = VideoOutputSizeEstimator.estimateTrimSegments(
+            metadata = sample1080p,
+            segments = listOf(VideoTrimSegment(0L, 10_000L), VideoTrimSegment(30_000L, 50_000L)),
+            quickMode = false,
+            quality = VideoQuality.CLEAR
+        )!!
+        assertEquals(single30sSlow.estimatedBytes, multi30sSlow.estimatedBytes)
+    }
 }

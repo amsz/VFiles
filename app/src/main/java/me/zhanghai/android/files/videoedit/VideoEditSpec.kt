@@ -152,6 +152,229 @@ data class VideoRotateFlipSpec(
         }
 }
 
+@Parcelize
+data class VideoTrimSegment(
+    val startMs: Long,
+    val endMs: Long
+) : Parcelable {
+    val durationMs: Long get() = (endMs - startMs).coerceAtLeast(0L)
+}
+
+/**
+ * Pure non-overlapping, time-ordered multi-segment trim logic shared by [VideoEditorScreen] and
+ * [VideoTransformEngine].
+ */
+object VideoTrimSegments {
+    const val MIN_SEGMENT_DURATION_MS = 100L
+    const val MIN_ADD_GAP_MS = 500L
+
+    /**
+     * Sorts segments by [VideoTrimSegment.startMs], clamps them within `[0, durationMs]`,
+     * removes overlaps, and drops segments shorter than [MIN_SEGMENT_DURATION_MS].
+     */
+    fun normalize(
+        segments: List<VideoTrimSegment>,
+        durationMs: Long
+    ): List<VideoTrimSegment> {
+        if (segments.isEmpty()) return emptyList()
+        val hasDuration = durationMs > 0L
+        val sorted = segments.sortedWith(compareBy<VideoTrimSegment> { it.startMs }.thenBy { it.endMs })
+        val result = ArrayList<VideoTrimSegment>(sorted.size)
+        var minAllowedStart = 0L
+        for (seg in sorted) {
+            val clampedStart = seg.startMs.coerceAtLeast(minAllowedStart)
+            val clampedEnd = if (hasDuration) {
+                seg.endMs.coerceIn(clampedStart, durationMs)
+            } else {
+                seg.endMs.coerceAtLeast(clampedStart)
+            }
+            if (clampedEnd - clampedStart >= MIN_SEGMENT_DURATION_MS) {
+                result.add(VideoTrimSegment(clampedStart, clampedEnd))
+                minAllowedStart = clampedEnd
+            }
+        }
+        return result
+    }
+
+    /**
+     * Returns the non-overlapping legal `[minStart, maxEnd]` range for editing segment [index].
+     */
+    fun boundsForIndex(
+        segments: List<VideoTrimSegment>,
+        index: Int,
+        durationMs: Long
+    ): LongRange {
+        val safeDur = durationMs.coerceAtLeast(0L)
+        if (segments.isEmpty() || index !in segments.indices) return 0L..safeDur
+        val minStart = if (index > 0) segments[index - 1].endMs.coerceIn(0L, safeDur) else 0L
+        val maxEnd = if (index < segments.lastIndex) {
+            segments[index + 1].startMs.coerceIn(minStart, safeDur)
+        } else {
+            safeDur
+        }
+        return minStart..maxEnd
+    }
+
+    /**
+     * Updates segment [index] clamped strictly within its non-overlapping neighbor bounds.
+     */
+    fun updateSegment(
+        segments: List<VideoTrimSegment>,
+        index: Int,
+        newStartMs: Long,
+        newEndMs: Long,
+        movedEnd: Boolean,
+        durationMs: Long,
+        minGapMs: Long = MIN_SEGMENT_DURATION_MS
+    ): List<VideoTrimSegment> {
+        if (index !in segments.indices) return segments
+        val bounds = boundsForIndex(segments, index, durationMs)
+        val effectiveMinGap = minGapMs.coerceAtLeast(MIN_SEGMENT_DURATION_MS)
+            .coerceAtMost((bounds.last - bounds.first).coerceAtLeast(0L))
+        var start = newStartMs.coerceIn(bounds.first, bounds.last)
+        var end = newEndMs.coerceIn(bounds.first, bounds.last)
+        if (end - start < effectiveMinGap) {
+            if (!movedEnd) {
+                start = (end - effectiveMinGap).coerceAtLeast(bounds.first)
+                end = (start + effectiveMinGap).coerceAtMost(bounds.last)
+            } else {
+                end = (start + effectiveMinGap).coerceAtMost(bounds.last)
+                start = (end - effectiveMinGap).coerceAtLeast(bounds.first)
+            }
+        }
+        return segments.toMutableList().apply {
+            this[index] = VideoTrimSegment(start, end)
+        }
+    }
+
+    /**
+     * Finds the best gap to insert a new segment:
+     * 1. Right after [activeIndex] if that gap is at least [MIN_ADD_GAP_MS] wide.
+     * 2. Otherwise the largest remaining gap of at least [MIN_ADD_GAP_MS].
+     * Returns `null` when no gap is available.
+     */
+    fun findNextGap(
+        segments: List<VideoTrimSegment>,
+        activeIndex: Int,
+        durationMs: Long
+    ): VideoTrimSegment? {
+        if (durationMs < MIN_ADD_GAP_MS) return null
+        if (segments.isEmpty()) return VideoTrimSegment(0L, durationMs)
+
+        val safeActive = activeIndex.coerceIn(0, segments.lastIndex)
+        val rightStart = segments[safeActive].endMs.coerceIn(0L, durationMs)
+        val rightEnd = if (safeActive < segments.lastIndex) {
+            segments[safeActive + 1].startMs.coerceIn(rightStart, durationMs)
+        } else {
+            durationMs
+        }
+        if (rightEnd - rightStart >= MIN_ADD_GAP_MS) {
+            return VideoTrimSegment(rightStart, rightEnd)
+        }
+
+        var bestGap: VideoTrimSegment? = null
+        fun consider(gapStart: Long, gapEnd: Long) {
+            val s = gapStart.coerceIn(0L, durationMs)
+            val e = gapEnd.coerceIn(s, durationMs)
+            if (e - s >= MIN_ADD_GAP_MS && (bestGap == null || (e - s) > bestGap!!.durationMs)) {
+                bestGap = VideoTrimSegment(s, e)
+            }
+        }
+        consider(0L, segments.first().startMs)
+        for (i in 0 until segments.lastIndex) {
+            consider(segments[i].endMs, segments[i + 1].startMs)
+        }
+        consider(segments.last().endMs, durationMs)
+        return bestGap
+    }
+
+    /**
+     * Returns whether another segment can be added (either an unused gap exists, or there is a
+     * single full-video segment long enough to split into two initial segments).
+     */
+    fun canAddSegment(
+        segments: List<VideoTrimSegment>,
+        activeIndex: Int,
+        durationMs: Long
+    ): Boolean {
+        if (findNextGap(segments, activeIndex, durationMs) != null) return true
+        return isFullSingleSegmentSplittable(segments, durationMs)
+    }
+
+    /**
+     * Adds a new segment into the next available gap (or splits a full-length single segment into
+     * `[0..40%]` and `[60%..100%]`), returning the updated sorted list and the new active index.
+     */
+    fun addSegment(
+        segments: List<VideoTrimSegment>,
+        activeIndex: Int,
+        durationMs: Long
+    ): Pair<List<VideoTrimSegment>, Int>? {
+        val gap = findNextGap(segments, activeIndex, durationMs)
+        if (gap != null) {
+            val updated = (segments + gap).sortedBy { it.startMs }
+            val newIndex = updated.indexOfFirst { it.startMs == gap.startMs && it.endMs == gap.endMs }
+                .coerceAtLeast(0)
+            return updated to newIndex
+        }
+        if (isFullSingleSegmentSplittable(segments, durationMs)) {
+            val firstEnd = (durationMs * 4L) / 10L
+            val secondStart = (durationMs * 6L) / 10L
+            val split = listOf(
+                VideoTrimSegment(0L, firstEnd),
+                VideoTrimSegment(secondStart, durationMs)
+            )
+            return split to 1
+        }
+        return null
+    }
+
+    /**
+     * Removes segment [index] (keeping at least 1 segment) and returns `(updatedList, newActiveIndex)`.
+     */
+    fun removeSegment(
+        segments: List<VideoTrimSegment>,
+        index: Int
+    ): Pair<List<VideoTrimSegment>, Int> {
+        if (segments.size <= 1 || index !in segments.indices) {
+            return segments to index.coerceIn(0, (segments.size - 1).coerceAtLeast(0))
+        }
+        val updated = segments.toMutableList().apply { removeAt(index) }
+        val nextActive = index.coerceAtMost(updated.lastIndex)
+        return updated to nextActive
+    }
+
+    /**
+     * Resolves whether active preview playback at [currentPosMs] should jump to the next kept
+     * segment (skipping cut-out gaps) or loop back to the first segment's start. Returns `null`
+     * when [currentPosMs] is already inside a kept segment.
+     */
+    fun resolvePlaybackTargetMs(
+        currentPosMs: Long,
+        segments: List<VideoTrimSegment>
+    ): Long? {
+        if (segments.isEmpty()) return null
+        for (seg in segments) {
+            if (currentPosMs in (seg.startMs - 100L) until seg.endMs) {
+                return null
+            }
+            if (currentPosMs < seg.startMs - 100L) {
+                return seg.startMs
+            }
+        }
+        return segments.first().startMs
+    }
+
+    private fun isFullSingleSegmentSplittable(
+        segments: List<VideoTrimSegment>,
+        durationMs: Long
+    ): Boolean {
+        if (segments.size != 1 || durationMs < 2_000L) return false
+        val only = segments.first()
+        return only.startMs <= 100L && only.endMs >= durationMs - 100L
+    }
+}
+
 sealed interface VideoEditRequest : Parcelable {
     val primarySource: Path
     val outputSuffix: String
@@ -164,10 +387,14 @@ sealed interface VideoEditRequest : Parcelable {
         val endMs: Long,
         val quickMode: Boolean,
         val quality: VideoQuality,
-        override val outputDirectory: @WriteWith<ParcelableParceler> Path? = null
+        override val outputDirectory: @WriteWith<ParcelableParceler> Path? = null,
+        val segments: List<VideoTrimSegment> = emptyList()
     ) : VideoEditRequest {
         override val primarySource: Path get() = source
         override val outputSuffix: String get() = "trimmed"
+
+        val effectiveSegments: List<VideoTrimSegment>
+            get() = if (segments.isNotEmpty()) segments else listOf(VideoTrimSegment(startMs, endMs))
     }
 
     @Parcelize

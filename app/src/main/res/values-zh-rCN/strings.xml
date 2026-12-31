@@ -892,6 +892,11 @@
     <string name="video_trim_start_format">开始 %1$s</string>
     <string name="video_trim_end_format">结束 %1$s</string>
     <string name="video_trim_duration_format">时长 %1$s</string>
+    <string name="video_trim_multi_duration_format">共 %1$d 段 · %2$s</string>
+    <string name="video_trim_segment_label_format">段 %1$d</string>
+    <string name="video_trim_add_segment">分段</string>
+    <string name="video_trim_remove_segment">删除片段</string>
+    <string name="video_trim_delete_segment_title">删除段 %1$d？</string>
     <string name="video_trim_nudge_back_1s">-1秒</string>
     <string name="video_trim_nudge_forward_1s">+1秒</string>
     <string name="video_trim_mode_quick">快速裁剪</string>

@@ -15,11 +15,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -33,6 +36,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -43,7 +47,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -58,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,19 +70,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -114,6 +122,7 @@ import me.zhanghai.android.files.util.showToast
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToLong
 
 private enum class VideoEditTab(
     @param:StringRes val labelRes: Int,
@@ -164,6 +173,61 @@ private enum class CropDragMode {
 private const val FILMSTRIP_SLOT_COUNT = 8
 private const val PREVIEW_END_SAFETY_MARGIN_MS = 100L
 
+internal sealed interface TimelineHitTarget {
+    data object StartHandle : TimelineHitTarget
+    data object EndHandle : TimelineHitTarget
+    data class SegmentBody(val index: Int) : TimelineHitTarget
+    data object None : TimelineHitTarget
+}
+
+/**
+ * Resolves touch hit-testing on the integrated multi-segment filmstrip timeline:
+ * - Active segment's left/right handles take priority (outer slop is generous so handles never
+ *   collide on narrow segments; inner slop splits cleanly at the segment midpoint).
+ * - Otherwise hits whichever segment body contains `x` so users can tap to switch or long-press
+ *   to delete.
+ */
+internal fun resolveTimelineHitTarget(
+    x: Float,
+    trackLeft: Float,
+    trackWidth: Float,
+    durationMs: Long,
+    segments: List<VideoTrimSegment>,
+    activeIndex: Int,
+    handleHitSlopPx: Float
+): TimelineHitTarget {
+    if (segments.isEmpty() || durationMs <= 0L || trackWidth <= 0f) return TimelineHitTarget.None
+    val safeActive = activeIndex.coerceIn(0, segments.lastIndex)
+    val durF = durationMs.toFloat()
+    val active = segments[safeActive]
+    val activeStartX = trackLeft + trackWidth * (active.startMs.toFloat() / durF).coerceIn(0f, 1f)
+    val activeEndX = trackLeft + trackWidth * (active.endMs.toFloat() / durF).coerceIn(0f, 1f)
+    val activeMidX = (activeStartX + activeEndX) / 2f
+    val innerSlop = min(handleHitSlopPx * 0.45f, (activeEndX - activeStartX) / 2f)
+
+    val inStartHandle = x in (activeStartX - handleHitSlopPx)..(activeStartX + innerSlop) && x <= activeMidX
+    val inEndHandle = x in (activeEndX - innerSlop)..(activeEndX + handleHitSlopPx) && x >= activeMidX
+    if (inStartHandle && inEndHandle) {
+        return if (abs(x - activeStartX) <= abs(x - activeEndX)) {
+            TimelineHitTarget.StartHandle
+        } else {
+            TimelineHitTarget.EndHandle
+        }
+    }
+    if (inStartHandle) return TimelineHitTarget.StartHandle
+    if (inEndHandle) return TimelineHitTarget.EndHandle
+
+    for (i in segments.indices) {
+        val seg = segments[i]
+        val segStartX = trackLeft + trackWidth * (seg.startMs.toFloat() / durF).coerceIn(0f, 1f)
+        val segEndX = trackLeft + trackWidth * (seg.endMs.toFloat() / durF).coerceIn(0f, 1f)
+        if (x in segStartX..segEndX) {
+            return TimelineHitTarget.SegmentBody(i)
+        }
+    }
+    return TimelineHitTarget.None
+}
+
 /**
  * Clamps preview seek targets slightly before the end of the stream so seeking to `durationMs`
  * while scrubbing always lands on a real tail video frame instead of hitting EOS. Export range
@@ -207,9 +271,11 @@ fun VideoEditorScreen(
         mutableStateOf<List<ImageBitmap?>>(List(FILMSTRIP_SLOT_COUNT) { null })
     }
 
-    // Trim state
-    var trimStartMs by remember { mutableLongStateOf(0L) }
-    var trimEndMs by remember { mutableLongStateOf(0L) }
+    // Trim state (supports 1 or more non-overlapping time-ordered segments)
+    var trimSegments by remember(sourcePath) {
+        mutableStateOf(listOf(VideoTrimSegment(0L, 0L)))
+    }
+    var activeSegmentIndex by remember(sourcePath) { mutableIntStateOf(0) }
     var quickTrim by remember { mutableStateOf(true) }
     var fastTrimCheck by remember { mutableStateOf<FastTrimCheckResult?>(null) }
     var isScrubbingTrim by remember { mutableStateOf(false) }
@@ -285,7 +351,7 @@ fun VideoEditorScreen(
     var isPlaying by remember { mutableStateOf(false) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     val latestSelectedTab by rememberUpdatedState(selectedTab)
-    val latestTrimStartMs by rememberUpdatedState(trimStartMs)
+    val latestTrimSegments by rememberUpdatedState(trimSegments)
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -319,11 +385,11 @@ fun VideoEditorScreen(
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
-                    if (trimEndMs <= 0L) {
+                    if (trimSegments.size == 1 && trimSegments.first().endMs <= 0L) {
                         val d = player.duration
                         if (d > 0L) {
-                            trimStartMs = 0L
-                            trimEndMs = d
+                            trimSegments = listOf(VideoTrimSegment(0L, d))
+                            activeSegmentIndex = 0
                         }
                     }
                     if (!isScrubbingPreview) {
@@ -332,7 +398,7 @@ fun VideoEditorScreen(
                 } else if (playbackState == Player.STATE_ENDED && player.playWhenReady) {
                     // Only loop back to start during active playback, never during paused scrubbing.
                     val loopTarget = if (latestSelectedTab == VideoEditTab.TRIM) {
-                        latestTrimStartMs
+                        latestTrimSegments.firstOrNull()?.startMs ?: 0L
                     } else {
                         0L
                     }
@@ -421,9 +487,11 @@ fun VideoEditorScreen(
             }
             val meta = metaDeferred.await()
             metadata = meta
-            if (meta != null && meta.durationMs > 0L) {
-                trimStartMs = 0L
-                trimEndMs = meta.durationMs
+            if (meta != null && meta.durationMs > 0L &&
+                trimSegments.size == 1 && trimSegments.first().endMs <= 0L
+            ) {
+                trimSegments = listOf(VideoTrimSegment(0L, meta.durationMs))
+                activeSegmentIndex = 0
             }
             val trimSupport = trimSupportDeferred.await()
             fastTrimCheck = trimSupport
@@ -434,14 +502,13 @@ fun VideoEditorScreen(
         }
     }
 
-    // Keep playhead updated and loop inside [trimStartMs, trimEndMs] only while actively playing
-    // (zero idle polling while paused).
+    // Keep playhead updated and skip cut-out gaps across kept trim segments only while actively
+    // playing (zero idle polling while paused).
     LaunchedEffect(
         player,
         isPlaying,
         selectedTab,
-        trimStartMs,
-        trimEndMs,
+        trimSegments,
         isScrubbingTrim,
         isScrubbingPreview
     ) {
@@ -451,9 +518,10 @@ fun VideoEditorScreen(
             if (!isScrubbingPreview) {
                 currentPositionMs = pos
             }
-            if (selectedTab == VideoEditTab.TRIM && !isScrubbingTrim && player.isPlaying && trimEndMs > trimStartMs) {
-                if (pos >= trimEndMs || pos < trimStartMs - 100L) {
-                    player.seekTo(trimStartMs)
+            if (selectedTab == VideoEditTab.TRIM && !isScrubbingTrim && player.isPlaying) {
+                val jumpTo = VideoTrimSegments.resolvePlaybackTargetMs(pos, trimSegments)
+                if (jumpTo != null) {
+                    player.seekTo(jumpTo)
                 }
             }
             delay(80L)
@@ -461,13 +529,14 @@ fun VideoEditorScreen(
     }
 
     val durationMs = metadata?.durationMs ?: player.duration.coerceAtLeast(0L)
+    val safeActiveSegmentIndex = activeSegmentIndex.coerceIn(0, (trimSegments.size - 1).coerceAtLeast(0))
+    val activeSegment = trimSegments.getOrElse(safeActiveSegmentIndex) { VideoTrimSegment(0L, durationMs) }
     val canUseQuickTrim = fastTrimCheck?.supported != false
     val effectiveQuickTrim = quickTrim && canUseQuickTrim
     val estimatedSize = when (selectedTab) {
-        VideoEditTab.TRIM -> VideoOutputSizeEstimator.estimateTrim(
+        VideoEditTab.TRIM -> VideoOutputSizeEstimator.estimateTrimSegments(
             metadata = metadata,
-            startMs = trimStartMs,
-            endMs = trimEndMs,
+            segments = trimSegments,
             quickMode = effectiveQuickTrim,
             quality = quality
         )
@@ -483,7 +552,7 @@ fun VideoEditorScreen(
         )
     }
     val canExport = when (selectedTab) {
-        VideoEditTab.TRIM -> durationMs > 0L && (trimEndMs - trimStartMs) >= 100L
+        VideoEditTab.TRIM -> durationMs > 0L && trimSegments.any { it.durationMs >= VideoTrimSegments.MIN_SEGMENT_DURATION_MS }
         VideoEditTab.ROTATE_FLIP -> !rotateFlip.isIdentity
         VideoEditTab.CROP -> !cropRect.isFullFrame
     }
@@ -511,14 +580,19 @@ fun VideoEditorScreen(
                         onClick = {
                             val exportDir = if (isRemoteSource) remoteExportDir else null
                             val request: VideoEditRequest = when (selectedTab) {
-                                VideoEditTab.TRIM -> VideoEditRequest.Trim(
-                                    source = sourcePath,
-                                    startMs = trimStartMs,
-                                    endMs = trimEndMs,
-                                    quickMode = effectiveQuickTrim,
-                                    quality = quality,
-                                    outputDirectory = exportDir
-                                )
+                                VideoEditTab.TRIM -> {
+                                    val normalized = VideoTrimSegments.normalize(trimSegments, durationMs)
+                                        .ifEmpty { listOf(activeSegment) }
+                                    VideoEditRequest.Trim(
+                                        source = sourcePath,
+                                        startMs = normalized.first().startMs,
+                                        endMs = normalized.last().endMs,
+                                        quickMode = effectiveQuickTrim,
+                                        quality = quality,
+                                        outputDirectory = exportDir,
+                                        segments = normalized
+                                    )
+                                }
                                 VideoEditTab.ROTATE_FLIP -> VideoEditRequest.RotateFlip(
                                     source = sourcePath,
                                     spec = rotateFlip,
@@ -587,8 +661,10 @@ fun VideoEditorScreen(
                         player.pause()
                     } else {
                         if (selectedTab == VideoEditTab.TRIM) {
-                            if (player.currentPosition < trimStartMs || player.currentPosition >= trimEndMs - 100L) {
-                                player.seekTo(trimStartMs)
+                            val pos = player.currentPosition.coerceAtLeast(0L)
+                            val jumpTo = VideoTrimSegments.resolvePlaybackTargetMs(pos, trimSegments)
+                            if (jumpTo != null || pos >= activeSegment.endMs - 100L) {
+                                player.seekTo(jumpTo ?: activeSegment.startMs)
                             }
                         } else if (player.playbackState == Player.STATE_ENDED ||
                             (durationMs > 200L && player.currentPosition >= durationMs - 120L)
@@ -665,18 +741,73 @@ fun VideoEditorScreen(
                         VideoEditTab.TRIM -> TrimControlPanel(
                             durationMs = durationMs,
                             currentPositionMsProvider = { currentPositionMs },
-                            startMs = trimStartMs,
-                            endMs = trimEndMs,
+                            segments = trimSegments,
+                            activeSegmentIndex = safeActiveSegmentIndex,
                             filmstrip = filmstrip,
                             quickMode = effectiveQuickTrim,
                             canUseQuickMode = canUseQuickTrim,
                             fastTrimCheck = fastTrimCheck,
                             quality = quality,
+                            onSelectSegment = { idx ->
+                                activeSegmentIndex = idx.coerceIn(0, trimSegments.lastIndex)
+                                val target = trimSegments[activeSegmentIndex].startMs
+                                val safeSeekMs = resolveSafePreviewSeekMs(target, durationMs, player.duration)
+                                currentPositionMs = target
+                                if (ffmpegPreviewMode) {
+                                    ffmpegPreviewRequestMs = safeSeekMs
+                                } else {
+                                    player.pause()
+                                    player.setSeekParameters(SeekParameters.EXACT)
+                                    player.seekTo(safeSeekMs)
+                                }
+                            },
+                            onAddSegment = {
+                                val added = VideoTrimSegments.addSegment(trimSegments, safeActiveSegmentIndex, durationMs)
+                                if (added != null) {
+                                    val (updatedList, newIdx) = added
+                                    trimSegments = updatedList
+                                    activeSegmentIndex = newIdx
+                                    val target = updatedList[newIdx].startMs
+                                    val safeSeekMs = resolveSafePreviewSeekMs(target, durationMs, player.duration)
+                                    currentPositionMs = target
+                                    if (ffmpegPreviewMode) {
+                                        ffmpegPreviewRequestMs = safeSeekMs
+                                    } else {
+                                        player.pause()
+                                        player.setSeekParameters(SeekParameters.EXACT)
+                                        player.seekTo(safeSeekMs)
+                                    }
+                                }
+                            },
+                            onRemoveSegment = { idx ->
+                                val (updatedList, nextIdx) = VideoTrimSegments.removeSegment(trimSegments, idx)
+                                trimSegments = updatedList
+                                activeSegmentIndex = nextIdx
+                                val target = updatedList[nextIdx].startMs
+                                val safeSeekMs = resolveSafePreviewSeekMs(target, durationMs, player.duration)
+                                currentPositionMs = target
+                                if (ffmpegPreviewMode) {
+                                    ffmpegPreviewRequestMs = safeSeekMs
+                                } else {
+                                    player.pause()
+                                    player.setSeekParameters(SeekParameters.EXACT)
+                                    player.seekTo(safeSeekMs)
+                                }
+                            },
                             onRangeChange = { newStart, newEnd, movedEnd ->
                                 isScrubbingTrim = true
                                 lastMovedTrimEnd = movedEnd
-                                trimStartMs = newStart
-                                trimEndMs = newEnd
+                                val minGapMs = min(500L, durationMs / 10L).coerceAtLeast(VideoTrimSegments.MIN_SEGMENT_DURATION_MS)
+                                val updated = VideoTrimSegments.updateSegment(
+                                    segments = trimSegments,
+                                    index = safeActiveSegmentIndex,
+                                    newStartMs = newStart,
+                                    newEndMs = newEnd,
+                                    movedEnd = movedEnd,
+                                    durationMs = durationMs,
+                                    minGapMs = minGapMs
+                                )
+                                trimSegments = updated
                                 if (player.playWhenReady) {
                                     player.pause()
                                 }
@@ -684,7 +815,8 @@ fun VideoEditorScreen(
                                 if (now - lastScrubSeekRealtimeMs >= 60L) {
                                     lastScrubSeekRealtimeMs = now
                                     player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
-                                    val seekTarget = if (movedEnd) newEnd else newStart
+                                    val seg = updated[safeActiveSegmentIndex]
+                                    val seekTarget = if (movedEnd) seg.endMs else seg.startMs
                                     val safeSeekMs = resolveSafePreviewSeekMs(seekTarget, durationMs, player.duration)
                                     currentPositionMs = seekTarget
                                     player.seekTo(safeSeekMs)
@@ -692,7 +824,8 @@ fun VideoEditorScreen(
                             },
                             onRangeChangeFinished = {
                                 isScrubbingTrim = false
-                                val seekTarget = if (lastMovedTrimEnd) trimEndMs else trimStartMs
+                                val seg = trimSegments.getOrElse(safeActiveSegmentIndex) { activeSegment }
+                                val seekTarget = if (lastMovedTrimEnd) seg.endMs else seg.startMs
                                 val safeSeekMs = resolveSafePreviewSeekMs(seekTarget, durationMs, player.duration)
                                 currentPositionMs = seekTarget
                                 if (ffmpegPreviewMode) {
@@ -706,9 +839,19 @@ fun VideoEditorScreen(
                             onNudgeRange = { newStart, newEnd, movedEnd ->
                                 isScrubbingTrim = false
                                 lastMovedTrimEnd = movedEnd
-                                trimStartMs = newStart
-                                trimEndMs = newEnd
-                                val seekTarget = if (movedEnd) newEnd else newStart
+                                val minGapMs = min(500L, durationMs / 10L).coerceAtLeast(VideoTrimSegments.MIN_SEGMENT_DURATION_MS)
+                                val updated = VideoTrimSegments.updateSegment(
+                                    segments = trimSegments,
+                                    index = safeActiveSegmentIndex,
+                                    newStartMs = newStart,
+                                    newEndMs = newEnd,
+                                    movedEnd = movedEnd,
+                                    durationMs = durationMs,
+                                    minGapMs = minGapMs
+                                )
+                                trimSegments = updated
+                                val seg = updated[safeActiveSegmentIndex]
+                                val seekTarget = if (movedEnd) seg.endMs else seg.startMs
                                 val safeSeekMs = resolveSafePreviewSeekMs(seekTarget, durationMs, player.duration)
                                 currentPositionMs = seekTarget
                                 if (ffmpegPreviewMode) {
@@ -913,13 +1056,16 @@ private fun VideoPreviewStage(
 private fun TrimControlPanel(
     durationMs: Long,
     currentPositionMsProvider: () -> Long,
-    startMs: Long,
-    endMs: Long,
+    segments: List<VideoTrimSegment>,
+    activeSegmentIndex: Int,
     filmstrip: List<ImageBitmap?>,
     quickMode: Boolean,
     canUseQuickMode: Boolean,
     fastTrimCheck: FastTrimCheckResult?,
     quality: VideoQuality,
+    onSelectSegment: (Int) -> Unit,
+    onAddSegment: () -> Unit,
+    onRemoveSegment: (Int) -> Unit,
     onRangeChange: (Long, Long, Boolean) -> Unit,
     onRangeChangeFinished: () -> Unit,
     onNudgeRange: (Long, Long, Boolean) -> Unit,
@@ -941,6 +1087,14 @@ private fun TrimControlPanel(
         return
     }
 
+    val safeIndex = activeSegmentIndex.coerceIn(0, (segments.size - 1).coerceAtLeast(0))
+    val activeSeg = segments.getOrElse(safeIndex) { VideoTrimSegment(0L, durationMs) }
+    val startMs = activeSeg.startMs
+    val endMs = activeSeg.endMs
+    val bounds = VideoTrimSegments.boundsForIndex(segments, safeIndex, durationMs)
+    val totalKeptMs = segments.sumOf { it.durationMs }
+    var pendingDeleteIndex by remember { mutableStateOf<Int?>(null) }
+
     // Time labels
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -954,10 +1108,18 @@ private fun TrimControlPanel(
             style = MaterialTheme.typography.labelMedium
         )
         Text(
-            text = stringResource(
-                R.string.video_trim_duration_format,
-                VideoEditGeometry.formatDurationMs((endMs - startMs).coerceAtLeast(0L))
-            ),
+            text = if (segments.size > 1) {
+                stringResource(
+                    R.string.video_trim_multi_duration_format,
+                    segments.size,
+                    VideoEditGeometry.formatDurationMs(totalKeptMs)
+                )
+            } else {
+                stringResource(
+                    R.string.video_trim_duration_format,
+                    VideoEditGeometry.formatDurationMs(activeSeg.durationMs)
+                )
+            },
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary
         )
@@ -970,101 +1132,38 @@ private fun TrimControlPanel(
         )
     }
 
-    // Filmstrip preview bar with highlighted range and playhead
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color.Black)
-    ) {
-        if (filmstrip.isNotEmpty()) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                filmstrip.forEach { imageBitmap ->
-                    if (imageBitmap != null) {
-                        Image(
-                            bitmap = imageBitmap,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        )
-                    } else {
-                        Spacer(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        )
-                    }
-                }
+    // Integrated multi-segment timeline: drag active handles, tap any segment to switch,
+    // long-press any segment to delete (with confirmation when >= 2 segments).
+    MultiSegmentFilmstripTimeline(
+        durationMs = durationMs,
+        currentPositionMsProvider = currentPositionMsProvider,
+        segments = segments,
+        activeIndex = safeIndex,
+        filmstrip = filmstrip,
+        onSelectSegment = onSelectSegment,
+        onRequestDeleteSegment = { idx ->
+            if (segments.size > 1 && idx in segments.indices) {
+                pendingDeleteIndex = idx
             }
-        }
-        val primaryColor = MaterialTheme.colorScheme.primary
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val startFrac = (startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-            val endFrac = (endMs.toFloat() / durationMs.toFloat()).coerceIn(startFrac, 1f)
-            val posFrac = (currentPositionMsProvider().toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-
-            val startX = size.width * startFrac
-            val endX = size.width * endFrac
-            val scrim = Color.Black.copy(alpha = 0.6f)
-            if (startX > 0f) {
-                drawRect(scrim, Offset.Zero, Size(startX, size.height))
-            }
-            if (endX < size.width) {
-                drawRect(scrim, Offset(endX, 0f), Size(size.width - endX, size.height))
-            }
-            drawRect(
-                color = primaryColor,
-                topLeft = Offset(startX, 0f),
-                size = Size((endX - startX).coerceAtLeast(2f), size.height),
-                style = Stroke(width = 3.dp.toPx())
-            )
-            val playX = size.width * posFrac
-            drawLine(
-                color = Color.White,
-                start = Offset(playX, 0f),
-                end = Offset(playX, size.height),
-                strokeWidth = 2.dp.toPx()
-            )
-        }
-    }
-
-    // Dual-handle range slider
-    val minGapMs = min(500L, durationMs / 10L).coerceAtLeast(100L)
-    RangeSlider(
-        value = startMs.toFloat()..endMs.toFloat(),
-        onValueChange = { range ->
-            var s = range.start.toLong().coerceIn(0L, durationMs)
-            var e = range.endInclusive.toLong().coerceIn(0L, durationMs)
-            val movedEnd = abs(e - endMs) > abs(s - startMs)
-            if (e - s < minGapMs) {
-                if (!movedEnd) {
-                    s = (e - minGapMs).coerceAtLeast(0L)
-                } else {
-                    e = (s + minGapMs).coerceAtMost(durationMs)
-                }
-            }
-            onRangeChange(s, e, movedEnd)
         },
-        onValueChangeFinished = onRangeChangeFinished,
-        valueRange = 0f..durationMs.toFloat(),
-        modifier = Modifier.fillMaxWidth()
+        onRangeChange = onRangeChange,
+        onRangeChangeFinished = onRangeChangeFinished
     )
 
-    // Left (start) and right (end) ±1s connected button groups
+    // Left [-1s|+1s] — Center [+ 分段] — Right [-1s|+1s]
+    val minGapMs = min(500L, durationMs / 10L).coerceAtLeast(VideoTrimSegments.MIN_SEGMENT_DURATION_MS)
     val nudgeStepMs = 1000L
+    val canAdd = VideoTrimSegments.canAddSegment(segments, safeIndex, durationMs)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         TrimNudgeButtonGroup(
-            backEnabled = startMs > 0L,
+            backEnabled = startMs > bounds.first,
             forwardEnabled = startMs < endMs - minGapMs,
             onBack = {
-                val newStart = (startMs - nudgeStepMs).coerceAtLeast(0L)
+                val newStart = (startMs - nudgeStepMs).coerceAtLeast(bounds.first)
                 onNudgeRange(newStart, endMs, false)
             },
             onForward = {
@@ -1072,16 +1171,67 @@ private fun TrimControlPanel(
                 onNudgeRange(newStart, endMs, false)
             }
         )
+        FilledTonalButton(
+            onClick = onAddSegment,
+            enabled = canAdd,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            modifier = Modifier.height(34.dp)
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.add_icon_white_24dp),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.video_trim_add_segment),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         TrimNudgeButtonGroup(
             backEnabled = endMs > startMs + minGapMs,
-            forwardEnabled = endMs < durationMs,
+            forwardEnabled = endMs < bounds.last,
             onBack = {
                 val newEnd = (endMs - nudgeStepMs).coerceAtLeast(startMs + minGapMs)
                 onNudgeRange(startMs, newEnd, true)
             },
             onForward = {
-                val newEnd = (endMs + nudgeStepMs).coerceAtMost(durationMs)
+                val newEnd = (endMs + nudgeStepMs).coerceAtMost(bounds.last)
                 onNudgeRange(startMs, newEnd, true)
+            }
+        )
+    }
+
+    val deleteIdx = pendingDeleteIndex
+    if (deleteIdx != null && deleteIdx in segments.indices && segments.size > 1) {
+        val targetSeg = segments[deleteIdx]
+        AlertDialog(
+            onDismissRequest = { pendingDeleteIndex = null },
+            title = {
+                Text(stringResource(R.string.video_trim_delete_segment_title, deleteIdx + 1))
+            },
+            text = {
+                Text(
+                    "${VideoEditGeometry.formatDurationMs(targetSeg.startMs)} – " +
+                        VideoEditGeometry.formatDurationMs(targetSeg.endMs)
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteIndex = null
+                        onRemoveSegment(deleteIdx)
+                    }
+                ) {
+                    Text(stringResource(R.string.remove))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteIndex = null }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
             }
         )
     }
@@ -1134,6 +1284,257 @@ private fun TrimControlPanel(
             quality = quality,
             onQualityChange = onQualityChange
         )
+    }
+}
+
+@Composable
+private fun MultiSegmentFilmstripTimeline(
+    durationMs: Long,
+    currentPositionMsProvider: () -> Long,
+    segments: List<VideoTrimSegment>,
+    activeIndex: Int,
+    filmstrip: List<ImageBitmap?>,
+    onSelectSegment: (Int) -> Unit,
+    onRequestDeleteSegment: (Int) -> Unit,
+    onRangeChange: (Long, Long, Boolean) -> Unit,
+    onRangeChangeFinished: () -> Unit
+) {
+    val handleWidthDp = 12.dp
+    val haptic = LocalHapticFeedback.current
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val onPrimaryColor = MaterialTheme.colorScheme.onPrimary
+
+    val latestDurationMs by rememberUpdatedState(durationMs)
+    val latestSegments by rememberUpdatedState(segments)
+    val latestActiveIndex by rememberUpdatedState(activeIndex)
+    val latestOnSelectSegment by rememberUpdatedState(onSelectSegment)
+    val latestOnRequestDeleteSegment by rememberUpdatedState(onRequestDeleteSegment)
+    val latestOnRangeChange by rememberUpdatedState(onRangeChange)
+    val latestOnRangeChangeFinished by rememberUpdatedState(onRangeChangeFinished)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .pointerInput(Unit) {
+                val handleWidthPx = handleWidthDp.toPx()
+                val handleHitSlopPx = 22.dp.toPx()
+                val touchSlop = viewConfiguration.touchSlop
+                val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
+
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val totalW = size.width.toFloat()
+                    val trackLeft = handleWidthPx
+                    val trackWidth = (totalW - 2f * handleWidthPx).coerceAtLeast(1f)
+                    val dur = latestDurationMs.coerceAtLeast(1L)
+                    val segs = latestSegments
+                    val actIdx = latestActiveIndex.coerceIn(0, (segs.size - 1).coerceAtLeast(0))
+
+                    when (val hit = resolveTimelineHitTarget(
+                        x = down.position.x,
+                        trackLeft = trackLeft,
+                        trackWidth = trackWidth,
+                        durationMs = dur,
+                        segments = segs,
+                        activeIndex = actIdx,
+                        handleHitSlopPx = handleHitSlopPx
+                    )) {
+                        TimelineHitTarget.StartHandle, TimelineHitTarget.EndHandle -> {
+                            val draggingEnd = hit == TimelineHitTarget.EndHandle
+                            down.consume()
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
+                                val curSeg = latestSegments.getOrElse(latestActiveIndex) { break }
+                                val frac = ((change.position.x - trackLeft) / trackWidth).coerceIn(0f, 1f)
+                                val targetMs = (frac * dur).roundToLong()
+                                if (draggingEnd) {
+                                    latestOnRangeChange(curSeg.startMs, targetMs, true)
+                                } else {
+                                    latestOnRangeChange(targetMs, curSeg.endMs, false)
+                                }
+                                change.consume()
+                            }
+                            latestOnRangeChangeFinished()
+                        }
+
+                        is TimelineHitTarget.SegmentBody -> {
+                            val tappedIndex = hit.index
+                            val downPos = down.position
+                            var movedOutOfSlop = false
+                            val releasedBeforeTimeout = withTimeoutOrNull(longPressTimeoutMs) {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: return@withTimeoutOrNull false
+                                    if (!change.pressed) {
+                                        return@withTimeoutOrNull true
+                                    }
+                                    if (hypot(
+                                            change.position.x - downPos.x,
+                                            change.position.y - downPos.y
+                                        ) > touchSlop
+                                    ) {
+                                        movedOutOfSlop = true
+                                        return@withTimeoutOrNull false
+                                    }
+                                }
+                            }
+                            if (releasedBeforeTimeout == true && !movedOutOfSlop) {
+                                if (tappedIndex != latestActiveIndex) {
+                                    latestOnSelectSegment(tappedIndex)
+                                }
+                            } else if (releasedBeforeTimeout == null && !movedOutOfSlop) {
+                                if (latestSegments.size > 1) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    latestOnRequestDeleteSegment(tappedIndex)
+                                }
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    change.consume()
+                                    if (!change.pressed) break
+                                }
+                            }
+                        }
+
+                        TimelineHitTarget.None -> Unit
+                    }
+                }
+            }
+    ) {
+        // Filmstrip thumbnails inset horizontally by handleWidthDp so handles at 0% / 100% stay
+        // fully inside the touchable container and away from system edge-back gestures.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = handleWidthDp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color.Black)
+        ) {
+            if (filmstrip.isNotEmpty()) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    filmstrip.forEach { imageBitmap ->
+                        if (imageBitmap != null) {
+                            Image(
+                                bitmap = imageBitmap,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
+                        } else {
+                            Spacer(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Segment overlays, handles, and playhead drawn in a single Canvas
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val handleW = handleWidthDp.toPx()
+            val trackLeft = handleW
+            val trackRight = (size.width - handleW).coerceAtLeast(trackLeft)
+            val trackW = (trackRight - trackLeft).coerceAtLeast(1f)
+            val durF = durationMs.toFloat().coerceAtLeast(1f)
+            val scrim = Color.Black.copy(alpha = 0.62f)
+            val cornerR = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+
+            var cursorX = trackLeft
+            segments.forEachIndexed { idx, seg ->
+                val segStartX = trackLeft + trackW * (seg.startMs.toFloat() / durF).coerceIn(0f, 1f)
+                val segEndX = trackLeft + trackW * (seg.endMs.toFloat() / durF).coerceIn(0f, 1f)
+                if (segStartX > cursorX) {
+                    drawRect(scrim, Offset(cursorX, 0f), Size(segStartX - cursorX, size.height))
+                }
+                if (idx != activeIndex) {
+                    val segW = (segEndX - segStartX).coerceAtLeast(2f)
+                    drawRect(
+                        color = primaryColor.copy(alpha = 0.16f),
+                        topLeft = Offset(segStartX, 0f),
+                        size = Size(segW, size.height)
+                    )
+                    drawRect(
+                        color = primaryColor.copy(alpha = 0.6f),
+                        topLeft = Offset(segStartX, 0f),
+                        size = Size(segW, size.height),
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                }
+                cursorX = maxOf(cursorX, segEndX)
+            }
+            if (cursorX < trackRight) {
+                drawRect(scrim, Offset(cursorX, 0f), Size(trackRight - cursorX, size.height))
+            }
+
+            // Active segment top/bottom border + left/right outer drag handles
+            val activeSeg = segments.getOrNull(activeIndex)
+            if (activeSeg != null) {
+                val aStartX = trackLeft + trackW * (activeSeg.startMs.toFloat() / durF).coerceIn(0f, 1f)
+                val aEndX = trackLeft + trackW * (activeSeg.endMs.toFloat() / durF).coerceIn(0f, 1f)
+                val borderH = 3.dp.toPx()
+                val segW = (aEndX - aStartX).coerceAtLeast(2f)
+                // Top and bottom borders
+                drawRect(primaryColor, Offset(aStartX, 0f), Size(segW, borderH))
+                drawRect(primaryColor, Offset(aStartX, size.height - borderH), Size(segW, borderH))
+
+                // Left handle
+                val leftHandleX = aStartX - handleW
+                drawRoundRect(
+                    color = primaryColor,
+                    topLeft = Offset(leftHandleX, 0f),
+                    size = Size(handleW, size.height),
+                    cornerRadius = cornerR
+                )
+                val gripH = 18.dp.toPx()
+                val gripY1 = (size.height - gripH) / 2f
+                val gripY2 = gripY1 + gripH
+                val gripStroke = 2.dp.toPx()
+                drawLine(
+                    color = onPrimaryColor,
+                    start = Offset(leftHandleX + handleW / 2f, gripY1),
+                    end = Offset(leftHandleX + handleW / 2f, gripY2),
+                    strokeWidth = gripStroke,
+                    cap = StrokeCap.Round
+                )
+
+                // Right handle
+                drawRoundRect(
+                    color = primaryColor,
+                    topLeft = Offset(aEndX, 0f),
+                    size = Size(handleW, size.height),
+                    cornerRadius = cornerR
+                )
+                drawLine(
+                    color = onPrimaryColor,
+                    start = Offset(aEndX + handleW / 2f, gripY1),
+                    end = Offset(aEndX + handleW / 2f, gripY2),
+                    strokeWidth = gripStroke,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Playhead line (deferred draw-phase read -> zero recomposition while playing)
+            val posFrac = (currentPositionMsProvider().toFloat() / durF).coerceIn(0f, 1f)
+            val playX = trackLeft + trackW * posFrac
+            drawLine(
+                color = Color.White,
+                start = Offset(playX, 0f),
+                end = Offset(playX, size.height),
+                strokeWidth = 2.dp.toPx()
+            )
+        }
     }
 }
 

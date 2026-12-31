@@ -27,9 +27,21 @@ object VideoOutputSizeEstimator {
         endMs: Long,
         quickMode: Boolean,
         quality: VideoQuality
+    ): VideoSizeEstimate? = estimateTrimSegments(
+        metadata = metadata,
+        segments = listOf(VideoTrimSegment(startMs, endMs)),
+        quickMode = quickMode,
+        quality = quality
+    )
+
+    fun estimateTrimSegments(
+        metadata: VideoMetadata?,
+        segments: List<VideoTrimSegment>,
+        quickMode: Boolean,
+        quality: VideoQuality
     ): VideoSizeEstimate? {
         if (metadata == null) return null
-        val trimmedMs = (endMs - startMs).coerceAtLeast(0L)
+        val trimmedMs = segments.sumOf { it.durationMs }
         if (trimmedMs <= 0L) return null
         val sourceBytes = metadata.fileSizeBytes.coerceAtLeast(0L)
 

@@ -73,8 +73,7 @@ class VideoTransformEngine(private val context: Context) {
             is VideoEditRequest.Trim -> executeTrim(
                 inputPath = inputPaths.single(),
                 outputFile = outputFile,
-                startMs = request.startMs,
-                endMs = request.endMs,
+                segments = request.effectiveSegments,
                 quickMode = request.quickMode,
                 quality = request.quality,
                 onProgress = onProgress,
@@ -126,17 +125,31 @@ class VideoTransformEngine(private val context: Context) {
     private fun executeTrim(
         inputPath: Path,
         outputFile: File,
-        startMs: Long,
-        endMs: Long,
+        segments: List<VideoTrimSegment>,
         quickMode: Boolean,
         quality: VideoQuality,
         onProgress: (Int) -> Unit,
         diagnostics: VideoEditDiagnosticSession?
     ) {
         val meta = VideoMediaInspector.inspect(context, inputPath)
+        val normalizedSegments = VideoTrimSegments.normalize(segments, meta.durationMs)
+        if (normalizedSegments.size >= 2) {
+            executeMultiSegmentTrim(
+                inputPath = inputPath,
+                outputFile = outputFile,
+                segments = normalizedSegments,
+                meta = meta,
+                quickMode = quickMode,
+                quality = quality,
+                onProgress = onProgress,
+                diagnostics = diagnostics
+            )
+            return
+        }
+        val single = normalizedSegments.firstOrNull() ?: segments.first()
         val trimRange = resolveSafeTrimRangeMs(
-            startMs = startMs,
-            endMs = endMs,
+            startMs = single.startMs,
+            endMs = single.endMs,
             durationMs = meta.durationMs
         )
         diagnostics?.recordEvent(
@@ -290,6 +303,231 @@ class VideoTransformEngine(private val context: Context) {
                 onProgress = onProgress,
                 diagnostics = diagnostics
             )
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun executeMultiSegmentTrim(
+        inputPath: Path,
+        outputFile: File,
+        segments: List<VideoTrimSegment>,
+        meta: VideoMetadata,
+        quickMode: Boolean,
+        quality: VideoQuality,
+        onProgress: (Int) -> Unit,
+        diagnostics: VideoEditDiagnosticSession?
+    ) {
+        val ranges = segments.map { seg ->
+            resolveSafeTrimRangeMs(
+                startMs = seg.startMs,
+                endMs = seg.endMs,
+                durationMs = meta.durationMs
+            )
+        }
+        diagnostics?.recordEvent(
+            "executeMultiSegmentTrim(count=${ranges.size}, " +
+                "ranges=[${ranges.joinToString { "${it.startMs}..${it.endMs}" }}], " +
+                "quickMode=$quickMode, quality=$quality)"
+        )
+
+        val isFfmpegPreferred = VideoFormatDetector.isFfmpegPreferredContainer(
+            inputPath.fileName?.toString().orEmpty()
+        )
+        val partBaseDir = outputFile.parentFile?.takeIf { it.isDirectory && it.canWrite() }
+            ?: context.cacheDir
+        val partsDir = File(partBaseDir, ".vfiles_multitrim_${System.nanoTime()}")
+        if (!partsDir.mkdirs() && !partsDir.isDirectory) {
+            throw IOException("Failed to create temp directory for multi-segment trim: $partsDir")
+        }
+
+        val segDurations = ranges.map { (it.endMs - it.startMs).coerceAtLeast(100L) }
+        val totalDurMs = segDurations.sum().coerceAtLeast(1L)
+
+        try {
+            if (quickMode && !isFfmpegPreferred) {
+                val segFiles = ArrayList<File>(ranges.size)
+                val losslessOk = try {
+                    var completedDurMs = 0L
+                    for (index in ranges.indices) {
+                        val range = ranges[index]
+                        val segDurMs = segDurations[index]
+                        val segFile = File(partsDir, "lossless_seg_$index.mp4")
+                        val baseStartMs = completedDurMs
+                        Mp4LosslessRemuxer.trimLossless(
+                            inputPath = inputPath,
+                            outputFile = segFile,
+                            startMs = range.startMs,
+                            endMs = if (range.clipToEndOfSource) Long.MAX_VALUE else range.endMs,
+                            onProgress = { segPct ->
+                                val weighted = baseStartMs + (segDurMs * segPct.coerceIn(0, 100)) / 100L
+                                val overall = ((weighted * 90L) / totalDurMs).toInt().coerceIn(0, 90)
+                                onProgress(overall)
+                            },
+                            onWarning = { diagnostics?.recordWarning(it) }
+                        )
+                        segFiles.add(segFile)
+                        completedDurMs += segDurMs
+                    }
+                    Mp4LosslessRemuxer.mergeLossless(
+                        inputFiles = segFiles,
+                        outputFile = outputFile,
+                        onProgress = { concatPct ->
+                            onProgress(90 + (concatPct.coerceIn(0, 100) * 10) / 100)
+                        },
+                        onWarning = { diagnostics?.recordWarning(it) }
+                    )
+                    true
+                } catch (e: InterruptedIOException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Lossless multi-segment trim failed, falling back to re-encode", e)
+                    diagnostics?.recordFallback("multi_trim_lossless", e)
+                    segFiles.forEach { runCatching { it.delete() } }
+                    outputFile.delete()
+                    false
+                }
+                if (losslessOk) {
+                    onProgress(100)
+                    return
+                }
+            }
+
+            // Re-encode path: transcode each segment independently with identical target bitrate &
+            // geometry, then losslessly concatenate into a single MP4 (with sequence fallback).
+            val hasValidSize = meta.displayWidth > 0 && meta.displayHeight > 0
+            val evenW = VideoEditGeometry.toEvenDimension(if (hasValidSize) meta.displayWidth else 1280)
+            val evenH = VideoEditGeometry.toEvenDimension(if (hasValidSize) meta.displayHeight else 720)
+            val targetBitrate = quality.resolveTargetVideoBitrateBps(
+                width = evenW,
+                height = evenH,
+                frameRate = meta.frameRate,
+                sourceBitrateBps = meta.bitrateBps
+            )
+            val shortSide = if (hasValidSize) minOf(evenW, evenH) else 720
+            val presentation = Presentation.createForShortSide(shortSide)
+                .copyWithUnsetSideRoundedTo(2)
+            val segFiles = ArrayList<File>(ranges.size)
+            var completedDurMs = 0L
+
+            for (index in ranges.indices) {
+                val range = ranges[index]
+                val segDurMs = segDurations[index]
+                val segFile = File(partsDir, "seg_$index.mp4")
+                val baseStartMs = completedDurMs
+                val segProgress: (Int) -> Unit = { segPct ->
+                    val weighted = baseStartMs + (segDurMs * segPct.coerceIn(0, 100)) / 100L
+                    val overall = ((weighted * 92L) / totalDurMs).toInt().coerceIn(0, 92)
+                    onProgress(overall)
+                }
+
+                if (isFfmpegPreferred) {
+                    FfmpegFallbackEngine.executeTrim(
+                        context = context,
+                        inputPath = inputPath,
+                        outputFile = segFile,
+                        startMs = range.startMs,
+                        endMs = range.endMs,
+                        clipToEnd = range.clipToEndOfSource,
+                        meta = meta,
+                        quality = quality,
+                        onProgress = segProgress,
+                        diagnostics = diagnostics
+                    )
+                } else {
+                    val mediaItemBuilder = MediaItem.Builder()
+                        .setUri(resolveInputUri(inputPath))
+                    if (range.startMs > 0L || !range.clipToEndOfSource) {
+                        val clippingBuilder = MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(range.startMs)
+                        if (!range.clipToEndOfSource) {
+                            clippingBuilder.setEndPositionMs(range.endMs)
+                        }
+                        mediaItemBuilder.setClippingConfiguration(clippingBuilder.build())
+                    }
+                    try {
+                        runSingleItemTransformerWithSplitFallback(
+                            inputPath = inputPath,
+                            mediaItem = mediaItemBuilder.build(),
+                            audioProcessors = emptyList(),
+                            videoEffects = listOf<Effect>(presentation),
+                            hasAudio = meta.hasAudio,
+                            outputFile = segFile,
+                            targetBitrate = targetBitrate,
+                            streamableOutput = false,
+                            onProgress = segProgress,
+                            diagnostics = diagnostics
+                        )
+                    } catch (e: InterruptedIOException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Media3 multi-trim seg[$index] failed; falling back to FFmpeg", e)
+                        diagnostics?.recordFallback("multi_trim_seg_${index}_ffmpeg", e)
+                        segFile.delete()
+                        FfmpegFallbackEngine.executeTrim(
+                            context = context,
+                            inputPath = inputPath,
+                            outputFile = segFile,
+                            startMs = range.startMs,
+                            endMs = range.endMs,
+                            clipToEnd = range.clipToEndOfSource,
+                            meta = meta,
+                            quality = quality,
+                            onProgress = segProgress,
+                            diagnostics = diagnostics
+                        )
+                    }
+                }
+                segFiles.add(segFile)
+                completedDurMs += segDurMs
+            }
+
+            diagnostics?.recordEvent("executeMultiSegmentTrim lossless concat ${segFiles.size} segments")
+            val concatOk = try {
+                Mp4LosslessRemuxer.mergeLossless(
+                    inputFiles = segFiles,
+                    outputFile = outputFile,
+                    onProgress = { concatPct ->
+                        onProgress(92 + (concatPct.coerceIn(0, 100) * 8) / 100)
+                    },
+                    onWarning = { diagnostics?.recordWarning(it) }
+                )
+                true
+            } catch (e: InterruptedIOException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Lossless concat of multi-trim segments failed; falling back to sequence", e)
+                diagnostics?.recordFallback("multi_trim_concat", e)
+                outputFile.delete()
+                false
+            }
+            if (concatOk) {
+                onProgress(100)
+                return
+            }
+
+            val uniformItems = segFiles.map { file ->
+                EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(file))).build()
+            }
+            val uniformComposition = Composition.Builder(
+                buildSequence(uniformItems, meta.hasAudio)
+            )
+                .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
+                .build()
+            runTransformer(
+                outputFile = outputFile,
+                configureBuilder = {
+                    setVideoMimeType(MimeTypes.VIDEO_H264)
+                    setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    setEncoderFactory(buildEncoderFactory(targetBitrate))
+                },
+                start = { transformer ->
+                    transformer.start(uniformComposition, outputFile.absolutePath)
+                },
+                onProgress = onProgress,
+                diagnostics = diagnostics
+            )
+        } finally {
+            runCatching { partsDir.deleteRecursively() }
         }
     }
 

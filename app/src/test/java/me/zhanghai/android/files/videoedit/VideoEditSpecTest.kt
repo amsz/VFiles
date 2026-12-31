@@ -207,4 +207,108 @@ class VideoEditSpecTest {
         assertEquals(75L, resolveSafePreviewSeekMs(150L, 150L, 150L))
         assertEquals(0L, resolveSafePreviewSeekMs(-50L, 10_000L, 10_000L))
     }
+
+    @Test
+    fun videoTrimSegmentsNormalizeSortsAndRemovesOverlaps() {
+        val normalized = VideoTrimSegments.normalize(
+            segments = listOf(
+                VideoTrimSegment(5_000L, 8_000L),
+                VideoTrimSegment(1_000L, 6_000L),
+                VideoTrimSegment(9_950L, 10_000L) // < 100ms dropped
+            ),
+            durationMs = 10_000L
+        )
+        assertEquals(
+            listOf(VideoTrimSegment(1_000L, 6_000L), VideoTrimSegment(6_000L, 8_000L)),
+            normalized
+        )
+    }
+
+    @Test
+    fun videoTrimSegmentsUpdateClampsAgainstNeighbors() {
+        val segs = listOf(
+            VideoTrimSegment(0L, 3_000L),
+            VideoTrimSegment(5_000L, 7_000L),
+            VideoTrimSegment(8_500L, 10_000L)
+        )
+        val updated = VideoTrimSegments.updateSegment(
+            segments = segs,
+            index = 1,
+            newStartMs = 2_000L, // tries to cross seg 0's end (3000)
+            newEndMs = 9_500L, // tries to cross seg 2's start (8500)
+            movedEnd = true,
+            durationMs = 10_000L
+        )
+        assertEquals(VideoTrimSegment(3_000L, 8_500L), updated[1])
+    }
+
+    @Test
+    fun videoTrimSegmentsAddRemoveAndPlaybackSkipWorkCleanly() {
+        // Adding on a full-length single segment splits into 0..40% and 60..100%.
+        val split = VideoTrimSegments.addSegment(
+            segments = listOf(VideoTrimSegment(0L, 10_000L)),
+            activeIndex = 0,
+            durationMs = 10_000L
+        )
+        assertEquals(
+            listOf(VideoTrimSegment(0L, 4_000L), VideoTrimSegment(6_000L, 10_000L)) to 1,
+            split
+        )
+
+        // Adding after segment 0 picks the gap [4000..6000].
+        val addedMiddle = VideoTrimSegments.addSegment(split!!.first, activeIndex = 0, durationMs = 10_000L)
+        assertEquals(
+            listOf(
+                VideoTrimSegment(0L, 4_000L),
+                VideoTrimSegment(4_000L, 6_000L),
+                VideoTrimSegment(6_000L, 10_000L)
+            ) to 1,
+            addedMiddle
+        )
+        // Now full -> no more room to add.
+        assertFalse(VideoTrimSegments.canAddSegment(addedMiddle!!.first, 1, 10_000L))
+
+        // Removing keeps at least 1 segment.
+        val afterRemove = VideoTrimSegments.removeSegment(split.first, 1)
+        assertEquals(listOf(VideoTrimSegment(0L, 4_000L)) to 0, afterRemove)
+        assertEquals(afterRemove, VideoTrimSegments.removeSegment(afterRemove.first, 0))
+
+        // Playback skip-cut resolution.
+        val kept = listOf(VideoTrimSegment(1_000L, 3_000L), VideoTrimSegment(6_000L, 9_000L))
+        assertEquals(1_000L, VideoTrimSegments.resolvePlaybackTargetMs(200L, kept))
+        assertEquals(null, VideoTrimSegments.resolvePlaybackTargetMs(2_000L, kept))
+        assertEquals(6_000L, VideoTrimSegments.resolvePlaybackTargetMs(3_050L, kept))
+        assertEquals(null, VideoTrimSegments.resolvePlaybackTargetMs(7_500L, kept))
+        assertEquals(1_000L, VideoTrimSegments.resolvePlaybackTargetMs(9_100L, kept))
+    }
+
+    @Test
+    fun resolveTimelineHitTargetDistinguishesActiveHandlesAndSegmentBodies() {
+        val segs = listOf(
+            VideoTrimSegment(1_000L, 3_000L),
+            VideoTrimSegment(6_000L, 9_000L)
+        )
+        // trackLeft = 10f, trackWidth = 1000f -> 1ms = 0.1px
+        // seg 0: [110..310], seg 1 (active): [610..910]
+        assertEquals(
+            TimelineHitTarget.StartHandle,
+            resolveTimelineHitTarget(605f, 10f, 1000f, 10_000L, segs, activeIndex = 1, handleHitSlopPx = 22f)
+        )
+        assertEquals(
+            TimelineHitTarget.EndHandle,
+            resolveTimelineHitTarget(920f, 10f, 1000f, 10_000L, segs, activeIndex = 1, handleHitSlopPx = 22f)
+        )
+        assertEquals(
+            TimelineHitTarget.SegmentBody(1),
+            resolveTimelineHitTarget(760f, 10f, 1000f, 10_000L, segs, activeIndex = 1, handleHitSlopPx = 22f)
+        )
+        assertEquals(
+            TimelineHitTarget.SegmentBody(0),
+            resolveTimelineHitTarget(200f, 10f, 1000f, 10_000L, segs, activeIndex = 1, handleHitSlopPx = 22f)
+        )
+        assertEquals(
+            TimelineHitTarget.None,
+            resolveTimelineHitTarget(450f, 10f, 1000f, 10_000L, segs, activeIndex = 1, handleHitSlopPx = 22f)
+        )
+    }
 }

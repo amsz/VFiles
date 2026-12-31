@@ -210,9 +210,16 @@ object VideoEditLogStore {
     }
 
     private fun formatRequest(request: VideoEditRequest): String = when (request) {
-        is VideoEditRequest.Trim ->
-            "Trim(startMs=${request.startMs}, endMs=${request.endMs}, " +
+        is VideoEditRequest.Trim -> {
+            val segs = request.effectiveSegments
+            val segDetail = if (segs.size > 1) {
+                ", segments=[${segs.joinToString { "${it.startMs}..${it.endMs}" }}]"
+            } else {
+                ""
+            }
+            "Trim(startMs=${request.startMs}, endMs=${request.endMs}$segDetail, " +
                 "quickMode=${request.quickMode}, quality=${request.quality})"
+        }
         is VideoEditRequest.RotateFlip ->
             "RotateFlip(rotation=${request.spec.normalizedRotationDegrees}, " +
                 "flipH=${request.spec.flipHorizontal}, flipV=${request.spec.flipVertical}, " +
