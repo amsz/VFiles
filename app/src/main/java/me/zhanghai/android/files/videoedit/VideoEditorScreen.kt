@@ -86,9 +86,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -180,8 +182,11 @@ fun VideoEditorScreen(
     val isRemoteSource = remember(sourcePath) { !sourcePath.isLinuxPath }
     var remoteExportDir by remember { mutableStateOf(Settings.REMOTE_VIDEO_EXPORT_DIRECTORY.value) }
 
-    // Player & playback position (reuse open remote SeekableByteChannel across preview seeks)
-    val managedRemoteFactory = remember(context, sourcePath, isRemoteSource) {
+    // Player & playback position (reuse open remote SeekableByteChannel across preview seeks;
+    // prefer standard hardware base-layer decoding for compatible Dolby Vision profiles so
+    // offscreen TextureView preview does not fail on proprietary Dolby decoders).
+    var useDefaultCodecSelector by remember(sourcePath) { mutableStateOf(false) }
+    val managedRemoteFactory = remember(context, sourcePath, isRemoteSource, useDefaultCodecSelector) {
         if (isRemoteSource) {
             PathSeekableDataSource.managedFactoryFor(
                 uriToPath = mapOf(uri to sourcePath),
@@ -191,8 +196,14 @@ fun VideoEditorScreen(
             null
         }
     }
-    val player = remember(context, uri, managedRemoteFactory) {
-        ExoPlayer.Builder(context).apply {
+    val player = remember(context, uri, managedRemoteFactory, useDefaultCodecSelector) {
+        val renderersFactory = DefaultRenderersFactory(context).apply {
+            if (!useDefaultCodecSelector) {
+                setMediaCodecSelector(DolbyVisionFallbackCodecSelector)
+            }
+            setEnableDecoderFallback(true)
+        }
+        ExoPlayer.Builder(context, renderersFactory).apply {
             if (managedRemoteFactory != null) {
                 setMediaSourceFactory(DefaultMediaSourceFactory(managedRemoteFactory))
             }
@@ -217,6 +228,14 @@ fun VideoEditorScreen(
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                // Rare Dolby Vision Profile 5 inputs have no HEVC base layer; fall back to the
+                // platform default selector once so they can still attempt Dolby decoding.
+                if (!useDefaultCodecSelector) {
+                    useDefaultCodecSelector = true
+                }
+            }
+
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
                 if (!isScrubbingPreview) {

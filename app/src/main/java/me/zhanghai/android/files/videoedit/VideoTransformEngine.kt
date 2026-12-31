@@ -29,7 +29,6 @@ import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.transformer.Composition
-import androidx.media3.transformer.DefaultDecoderFactory
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -595,10 +594,12 @@ class VideoTransformEngine(private val context: Context) {
         if (audioProcessors.isNotEmpty() || videoEffects.isNotEmpty()) {
             editedBuilder.setEffects(Effects(audioProcessors, videoEffects))
         }
-        val composition = Composition.Builder(buildSequence(listOf(editedBuilder.build()), hasAudio))
+        val editedItem = editedBuilder.build()
+        val composition = Composition.Builder(buildSequence(listOf(editedItem), hasAudio))
             .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
             .build()
 
+        var pendingSplitError: Exception? = null
         try {
             runTransformer(
                 outputFile = outputFile,
@@ -622,13 +623,53 @@ class VideoTransformEngine(private val context: Context) {
         } catch (e: InterruptedIOException) {
             throw e
         } catch (e: Exception) {
-            if (!hasAudio || !isMuxingTimeoutError(e)) {
+            if (isVideoDecodingError(e)) {
+                Log.w(TAG, "MediaCodec tone-mapping/decoding failed; retrying with OpenGL HDR->SDR tone-mapping", e)
+                diagnostics?.recordFallback("hdr_opengl_tone_map", e)
+                outputFile.delete()
+                val glComposition = Composition.Builder(buildSequence(listOf(editedItem), hasAudio))
+                    .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
+                    .build()
+                try {
+                    runTransformer(
+                        outputFile = outputFile,
+                        remotePaths = listOf(inputPath),
+                        configureBuilder = {
+                            setVideoMimeType(MimeTypes.VIDEO_H264)
+                            setAudioMimeType(MimeTypes.AUDIO_AAC)
+                            if (targetBitrate != null) {
+                                setEncoderFactory(buildEncoderFactory(targetBitrate))
+                            }
+                        },
+                        start = { transformer ->
+                            transformer.start(glComposition, outputFile.absolutePath)
+                        },
+                        onProgress = onProgress,
+                        diagnostics = diagnostics,
+                        streamableOutput = streamableOutput,
+                        enableDebugTrace = false
+                    )
+                    return
+                } catch (ie: InterruptedIOException) {
+                    throw ie
+                } catch (glErr: Exception) {
+                    if (hasAudio && isMuxingTimeoutError(glErr)) {
+                        pendingSplitError = glErr
+                    } else {
+                        throw glErr
+                    }
+                }
+            } else if (hasAudio && isMuxingTimeoutError(e)) {
+                pendingSplitError = e
+            } else {
                 throw e
             }
-            Log.w(TAG, "Muxing timeout on A/V transform; retrying with split single-track A/V transcode", e)
-            diagnostics?.recordFallback("muxing_timeout_split_av", e)
-            outputFile.delete()
         }
+
+        val splitTrigger = pendingSplitError
+        Log.w(TAG, "Muxing timeout on A/V transform; retrying with split single-track A/V transcode", splitTrigger)
+        diagnostics?.recordFallback("muxing_timeout_split_av", splitTrigger)
+        outputFile.delete()
 
         val splitBaseDir = outputFile.parentFile?.takeIf { it.isDirectory && it.canWrite() }
             ?: context.cacheDir
@@ -720,6 +761,14 @@ class VideoTransformEngine(private val context: Context) {
             .filterIsInstance<ExportException>()
             .any { it.errorCode == ExportException.ERROR_CODE_MUXING_TIMEOUT }
 
+    private fun isVideoDecodingError(error: Throwable): Boolean =
+        generateSequence<Throwable>(error) { it.cause }
+            .filterIsInstance<ExportException>()
+            .any {
+                it.errorCode == ExportException.ERROR_CODE_DECODING_FAILED ||
+                    it.errorCode == ExportException.ERROR_CODE_DECODER_INIT_FAILED
+            }
+
     private fun buildSequence(
         items: List<EditedMediaItem>,
         hasAudio: Boolean
@@ -776,22 +825,26 @@ class VideoTransformEngine(private val context: Context) {
                         streamableOutput = streamableOutput,
                         onWarning = { msg -> diagnostics?.recordWarning("MUXER: $msg") }
                     )
+                    val mediaSourceFactory = if (managedRemoteFactory != null) {
+                        DefaultMediaSourceFactory(managedRemoteFactory)
+                    } else {
+                        DefaultMediaSourceFactory(context)
+                    }
+                    val decoderFactory = DolbyVisionSafeDecoderFactory(context) { msg ->
+                        diagnostics?.recordWarning("DECODER: $msg")
+                    }
                     val builder = Transformer.Builder(context)
                         .setLooper(thread.looper)
                         .setMuxerFactory(muxerFactory)
                         .setMaxDelayBetweenMuxerSamplesMs(MAX_DELAY_BETWEEN_MUXER_SAMPLES_MS)
-                        .apply {
-                            if (managedRemoteFactory != null) {
-                                setAssetLoaderFactory(
-                                    ExoPlayerAssetLoader.Factory(
-                                        context,
-                                        DefaultDecoderFactory.Builder(context).build(),
-                                        Clock.DEFAULT,
-                                        DefaultMediaSourceFactory(managedRemoteFactory)
-                                    )
-                                )
-                            }
-                        }
+                        .setAssetLoaderFactory(
+                            ExoPlayerAssetLoader.Factory(
+                                context,
+                                decoderFactory,
+                                Clock.DEFAULT,
+                                mediaSourceFactory
+                            )
+                        )
                         .addListener(object : Transformer.Listener {
                             override fun onCompleted(
                                 composition: Composition,
