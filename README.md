@@ -11,6 +11,7 @@
 8. **智能解压**
 9. **支持图片压缩**
 10. **支持视频编辑**
+11. **批量重命名**
 
 <p align="center"><strong>📱 Mobile</strong></p>
 <p align="center">
