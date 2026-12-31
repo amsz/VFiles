@@ -39,7 +39,6 @@ import me.zhanghai.android.files.filelist.FileListActivity
 import me.zhanghai.android.files.filelist.OpenApkDefaultAction
 import me.zhanghai.android.files.filelist.toUserFriendlyString
 import me.zhanghai.android.files.navigation.NavigationRootMap
-import me.zhanghai.android.files.navigation.SidebarEntries
 import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.provider.root.RootStrategy
 import me.zhanghai.android.files.theme.NeutralAppBar
@@ -209,16 +208,11 @@ private fun FileNameEllipsizePreference() {
 
 @Composable
 private fun SidebarPreference() {
-    val context = LocalContext.current
     val navigator = LocalNavigator.current
-    val sidebarEntries by SidebarEntries.flow.collectAsState()
-    val names = remember(sidebarEntries, context) {
-        sidebarEntries.filter { it.isShown }.map { it.getName(context) }
-    }
     Preference(
         title = stringResource(R.string.settings_sidebar_title),
         icon = painterResource(R.drawable.sidebar_icon_white_24dp),
-        summary = names.formatListOr(stringResource(R.string.settings_sidebar_summary_empty)),
+        summary = stringResource(R.string.settings_sidebar_summary),
         summaryMaxLines = 2,
         onClick = { navigator.navigate(SidebarDestination) }
     )

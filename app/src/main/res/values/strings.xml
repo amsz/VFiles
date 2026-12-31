@@ -869,6 +869,7 @@
     <string name="settings_bookmark_directories_title">Bookmark folders</string>
     <string name="settings_bookmark_directories_summary_empty">No bookmark folders</string>
     <string name="settings_sidebar_title">Sidebar</string>
+    <string name="settings_sidebar_summary">Internal storage, common directories, and bookmark folders</string>
     <string name="settings_sidebar_summary_empty">Nothing shown</string>
     <string name="settings_sidebar_preview">Preview</string>
     <string name="settings_sidebar_add_storage_summary">Shortcut to add a storage or a server</string>
