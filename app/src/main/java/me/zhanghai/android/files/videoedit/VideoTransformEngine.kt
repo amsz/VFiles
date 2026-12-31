@@ -144,6 +144,26 @@ class VideoTransformEngine(private val context: Context) {
                 "clipToEnd=${trimRange.clipToEndOfSource}, quality=$quality)"
         )
 
+        val isFfmpegPreferred = VideoFormatDetector.isFfmpegPreferredContainer(
+            inputPath.fileName?.toString().orEmpty()
+        )
+        if (isFfmpegPreferred) {
+            diagnostics?.recordEvent("executeTrim routing directly to FFmpeg for legacy container")
+            FfmpegFallbackEngine.executeTrim(
+                context = context,
+                inputPath = inputPath,
+                outputFile = outputFile,
+                startMs = trimRange.startMs,
+                endMs = trimRange.endMs,
+                clipToEnd = trimRange.clipToEndOfSource,
+                meta = meta,
+                quality = quality,
+                onProgress = onProgress,
+                diagnostics = diagnostics
+            )
+            return
+        }
+
         val mediaItemBuilder = MediaItem.Builder()
             .setUri(resolveInputUri(inputPath))
         if (trimRange.startMs > 0L || !trimRange.clipToEndOfSource) {
@@ -181,20 +201,40 @@ class VideoTransformEngine(private val context: Context) {
                 return
             }
 
-            // Fallback for non-MP4 containers (e.g. MKV/WebM/AVI): use Media3 hardware re-encode
-            // with HDR->SDR tone-mapping so HDR inputs never suffer hardware HDR color shift.
-            runSingleItemTransformerWithSplitFallback(
-                inputPath = inputPath,
-                mediaItem = mediaItem,
-                audioProcessors = emptyList(),
-                videoEffects = emptyList(),
-                hasAudio = meta.hasAudio,
-                outputFile = outputFile,
-                targetBitrate = null,
-                streamableOutput = true,
-                onProgress = onProgress,
-                diagnostics = diagnostics
-            )
+            // Fallback for non-MP4 containers (e.g. MKV/WebM/AVI): try Media3 hardware re-encode
+            // first, and automatically fall back to FFmpeg for legacy codecs (DivX/WMV3/AC-3/WMA).
+            try {
+                runSingleItemTransformerWithSplitFallback(
+                    inputPath = inputPath,
+                    mediaItem = mediaItem,
+                    audioProcessors = emptyList(),
+                    videoEffects = emptyList(),
+                    hasAudio = meta.hasAudio,
+                    outputFile = outputFile,
+                    targetBitrate = null,
+                    streamableOutput = true,
+                    onProgress = onProgress,
+                    diagnostics = diagnostics
+                )
+            } catch (e: InterruptedIOException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Media3 quick-trim fallback failed; falling back to FFmpeg", e)
+                diagnostics?.recordFallback("trim_quick_ffmpeg", e)
+                outputFile.delete()
+                FfmpegFallbackEngine.executeTrim(
+                    context = context,
+                    inputPath = inputPath,
+                    outputFile = outputFile,
+                    startMs = trimRange.startMs,
+                    endMs = trimRange.endMs,
+                    clipToEnd = trimRange.clipToEndOfSource,
+                    meta = meta,
+                    quality = quality,
+                    onProgress = onProgress,
+                    diagnostics = diagnostics
+                )
+            }
             return
         }
 
@@ -219,18 +259,38 @@ class VideoTransformEngine(private val context: Context) {
         )
         val presentation = Presentation.createForShortSide(shortSide)
             .copyWithUnsetSideRoundedTo(2)
-        runSingleItemTransformerWithSplitFallback(
-            inputPath = inputPath,
-            mediaItem = mediaItem,
-            audioProcessors = emptyList(),
-            videoEffects = listOf<Effect>(presentation),
-            hasAudio = meta.hasAudio,
-            outputFile = outputFile,
-            targetBitrate = targetBitrate,
-            streamableOutput = true,
-            onProgress = onProgress,
-            diagnostics = diagnostics
-        )
+        try {
+            runSingleItemTransformerWithSplitFallback(
+                inputPath = inputPath,
+                mediaItem = mediaItem,
+                audioProcessors = emptyList(),
+                videoEffects = listOf<Effect>(presentation),
+                hasAudio = meta.hasAudio,
+                outputFile = outputFile,
+                targetBitrate = targetBitrate,
+                streamableOutput = true,
+                onProgress = onProgress,
+                diagnostics = diagnostics
+            )
+        } catch (e: InterruptedIOException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Media3 slow-trim failed; falling back to FFmpeg", e)
+            diagnostics?.recordFallback("trim_slow_ffmpeg", e)
+            outputFile.delete()
+            FfmpegFallbackEngine.executeTrim(
+                context = context,
+                inputPath = inputPath,
+                outputFile = outputFile,
+                startMs = trimRange.startMs,
+                endMs = trimRange.endMs,
+                clipToEnd = trimRange.clipToEndOfSource,
+                meta = meta,
+                quality = quality,
+                onProgress = onProgress,
+                diagnostics = diagnostics
+            )
+        }
     }
 
     @Throws(IOException::class)
@@ -247,6 +307,21 @@ class VideoTransformEngine(private val context: Context) {
             "executeRotateFlip(pureRotation=${spec.isPureRotation}, rot=${spec.normalizedRotationDegrees}, " +
                 "flipH=${spec.flipHorizontal}, flipV=${spec.flipVertical}, quality=$quality)"
         )
+
+        if (VideoFormatDetector.isFfmpegPreferredContainer(inputPath.fileName?.toString().orEmpty())) {
+            diagnostics?.recordEvent("executeRotateFlip routing directly to FFmpeg for legacy container")
+            FfmpegFallbackEngine.executeRotateFlip(
+                context = context,
+                inputPath = inputPath,
+                outputFile = outputFile,
+                spec = spec,
+                meta = meta,
+                quality = quality,
+                onProgress = onProgress,
+                diagnostics = diagnostics
+            )
+            return
+        }
 
         // Fast lossless path when only rotating by multiples of 90° without flipping.
         if (spec.isPureRotation) {
@@ -316,18 +391,36 @@ class VideoTransformEngine(private val context: Context) {
             Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_SCALE_TO_FIT)
         )
         val mediaItem = MediaItem.fromUri(resolveInputUri(inputPath))
-        runSingleItemTransformerWithSplitFallback(
-            inputPath = inputPath,
-            mediaItem = mediaItem,
-            audioProcessors = emptyList(),
-            videoEffects = effects,
-            hasAudio = meta.hasAudio,
-            outputFile = outputFile,
-            targetBitrate = targetBitrate,
-            streamableOutput = true,
-            onProgress = onProgress,
-            diagnostics = diagnostics
-        )
+        try {
+            runSingleItemTransformerWithSplitFallback(
+                inputPath = inputPath,
+                mediaItem = mediaItem,
+                audioProcessors = emptyList(),
+                videoEffects = effects,
+                hasAudio = meta.hasAudio,
+                outputFile = outputFile,
+                targetBitrate = targetBitrate,
+                streamableOutput = true,
+                onProgress = onProgress,
+                diagnostics = diagnostics
+            )
+        } catch (e: InterruptedIOException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Media3 rotate/flip failed; falling back to FFmpeg", e)
+            diagnostics?.recordFallback("rotate_flip_ffmpeg", e)
+            outputFile.delete()
+            FfmpegFallbackEngine.executeRotateFlip(
+                context = context,
+                inputPath = inputPath,
+                outputFile = outputFile,
+                spec = spec,
+                meta = meta,
+                quality = quality,
+                onProgress = onProgress,
+                diagnostics = diagnostics
+            )
+        }
     }
 
     @Throws(IOException::class)
@@ -340,6 +433,20 @@ class VideoTransformEngine(private val context: Context) {
         diagnostics: VideoEditDiagnosticSession?
     ) {
         val meta = VideoMediaInspector.inspect(context, inputPath)
+        if (VideoFormatDetector.isFfmpegPreferredContainer(inputPath.fileName?.toString().orEmpty())) {
+            diagnostics?.recordEvent("executeCrop routing directly to FFmpeg for legacy container")
+            FfmpegFallbackEngine.executeCrop(
+                context = context,
+                inputPath = inputPath,
+                outputFile = outputFile,
+                cropRect = cropRect,
+                meta = meta,
+                quality = quality,
+                onProgress = onProgress,
+                diagnostics = diagnostics
+            )
+            return
+        }
         val baseW = meta.displayWidth.takeIf { it > 0 } ?: 1280
         val baseH = meta.displayHeight.takeIf { it > 0 } ?: 720
         val (outW, outH) = VideoEditGeometry.computeCroppedEvenSize(baseW, baseH, cropRect)
@@ -359,18 +466,36 @@ class VideoTransformEngine(private val context: Context) {
             Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_SCALE_TO_FIT)
         )
         val mediaItem = MediaItem.fromUri(resolveInputUri(inputPath))
-        runSingleItemTransformerWithSplitFallback(
-            inputPath = inputPath,
-            mediaItem = mediaItem,
-            audioProcessors = emptyList(),
-            videoEffects = effects,
-            hasAudio = meta.hasAudio,
-            outputFile = outputFile,
-            targetBitrate = targetBitrate,
-            streamableOutput = true,
-            onProgress = onProgress,
-            diagnostics = diagnostics
-        )
+        try {
+            runSingleItemTransformerWithSplitFallback(
+                inputPath = inputPath,
+                mediaItem = mediaItem,
+                audioProcessors = emptyList(),
+                videoEffects = effects,
+                hasAudio = meta.hasAudio,
+                outputFile = outputFile,
+                targetBitrate = targetBitrate,
+                streamableOutput = true,
+                onProgress = onProgress,
+                diagnostics = diagnostics
+            )
+        } catch (e: InterruptedIOException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Media3 crop failed; falling back to FFmpeg", e)
+            diagnostics?.recordFallback("crop_ffmpeg", e)
+            outputFile.delete()
+            FfmpegFallbackEngine.executeCrop(
+                context = context,
+                inputPath = inputPath,
+                outputFile = outputFile,
+                cropRect = cropRect,
+                meta = meta,
+                quality = quality,
+                onProgress = onProgress,
+                diagnostics = diagnostics
+            )
+        }
     }
 
     @Throws(IOException::class)
@@ -432,115 +557,31 @@ class VideoTransformEngine(private val context: Context) {
             targetH,
             Presentation.LAYOUT_SCALE_TO_FIT
         )
+        val anyFfmpegPreferred = inputPaths.any {
+            VideoFormatDetector.isFfmpegPreferredContainer(it.fileName?.toString().orEmpty())
+        }
         val allHaveAudio = metas.all { it.hasAudio }
         val noneHaveAudio = metas.none { it.hasAudio }
-        val canTranscodePerClipAndConcat = allHaveAudio || noneHaveAudio
+        val canTranscodePerClipAndConcat = allHaveAudio || noneHaveAudio || anyFfmpegPreferred
 
         if (canTranscodePerClipAndConcat) {
-            val transmuxAudio = allHaveAudio &&
-                Mp4LosslessRemuxer.canTransmuxAudioAcrossClips(context, inputPaths)
-            diagnostics?.recordEvent(
-                "slowMerge per-clip strategy(transmuxAudio=$transmuxAudio, allHaveAudio=$allHaveAudio)"
-            )
-            val partBaseDir = outputFile.parentFile?.takeIf { it.isDirectory && it.canWrite() }
-                ?: context.cacheDir
-            val partsDir = File(partBaseDir, ".vfiles_merge_parts_${System.nanoTime()}")
-            if (partsDir.mkdirs() || partsDir.isDirectory) {
-                try {
-                    val clipDurations = metas.map { it.durationMs.coerceAtLeast(1_000L) }
-                    val totalDurationMs = clipDurations.sum().coerceAtLeast(1L)
-                    val partFiles = ArrayList<File>(inputPaths.size)
-                    var completedDurationMs = 0L
-
-                    for (index in inputPaths.indices) {
-                        val path = inputPaths[index]
-                        val clipMeta = metas[index]
-                        val clipDurationMs = clipDurations[index]
-                        val partFile = File(partsDir, "part_$index.mp4")
-                        diagnostics?.recordEvent(
-                            "slowMerge part[$index/${inputPaths.size}] start: " +
-                                "${clipMeta.displayWidth}x${clipMeta.displayHeight} -> ${targetW}x${targetH} " +
-                                "(transmuxAudio=$transmuxAudio)"
-                        )
-                        val audioProcessors: List<AudioProcessor> = if (clipMeta.hasAudio && !transmuxAudio) {
-                            listOf(SonicAudioProcessor().apply { setOutputSampleRateHz(48_000) })
-                        } else {
-                            emptyList()
-                        }
-                        val baseStartMs = completedDurationMs
-                        // Intermediate part files are deleted right after concat, so disable
-                        // streamable moov relocation to avoid multi-GB mdat shifts on close().
-                        runSingleItemTransformerWithSplitFallback(
-                            inputPath = path,
-                            mediaItem = MediaItem.fromUri(resolveInputUri(path)),
-                            audioProcessors = audioProcessors,
-                            videoEffects = listOf<Effect>(sharedPresentation),
-                            hasAudio = clipMeta.hasAudio,
-                            outputFile = partFile,
-                            targetBitrate = targetBitrate,
-                            streamableOutput = false,
-                            onProgress = { partPct ->
-                                val weighted = baseStartMs + (clipDurationMs * partPct.coerceIn(0, 100)) / 100L
-                                val overall = ((weighted * 92L) / totalDurationMs).toInt().coerceIn(0, 92)
-                                onProgress(overall)
-                            },
-                            diagnostics = diagnostics
-                        )
-                        partFiles.add(partFile)
-                        completedDurationMs += clipDurationMs
-                    }
-
-                    diagnostics?.recordEvent("slowMerge lossless concat ${partFiles.size} transcoded parts")
-                    val concatOk = try {
-                        Mp4LosslessRemuxer.mergeLossless(
-                            inputFiles = partFiles,
-                            outputFile = outputFile,
-                            onProgress = { concatPct ->
-                                onProgress(92 + (concatPct.coerceIn(0, 100) * 8) / 100)
-                            },
-                            onWarning = { diagnostics?.recordWarning(it) }
-                        )
-                        true
-                    } catch (e: InterruptedIOException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Lossless concat of transcoded parts failed, falling back to sequence", e)
-                        diagnostics?.recordFallback("slow_merge_part_concat", e)
-                        outputFile.delete()
-                        false
-                    }
-                    if (concatOk) {
-                        onProgress(100)
-                        return
-                    }
-
-                    // Fallback: all parts are already uniform H.264/AAC at targetW x targetH,
-                    // so sequence merge avoids cross-resolution hardware decoder stalls.
-                    val uniformItems = partFiles.map { file ->
-                        EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(file))).build()
-                    }
-                    val uniformComposition = Composition.Builder(
-                        buildSequence(uniformItems, hasAnyAudio)
-                    )
-                        .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
-                        .build()
-                    runTransformer(
-                        outputFile = outputFile,
-                        configureBuilder = {
-                            setVideoMimeType(MimeTypes.VIDEO_H264)
-                            setAudioMimeType(MimeTypes.AUDIO_AAC)
-                            setEncoderFactory(buildEncoderFactory(targetBitrate))
-                        },
-                        start = { transformer ->
-                            transformer.start(uniformComposition, outputFile.absolutePath)
-                        },
-                        onProgress = onProgress,
-                        diagnostics = diagnostics
-                    )
-                    return
-                } finally {
-                    runCatching { partsDir.deleteRecursively() }
-                }
+            if (transcodeAndConcatMergeParts(
+                    inputPaths = inputPaths,
+                    metas = metas,
+                    outputFile = outputFile,
+                    targetW = targetW,
+                    targetH = targetH,
+                    targetBitrate = targetBitrate,
+                    quality = quality,
+                    hasAnyAudio = hasAnyAudio,
+                    allHaveAudio = allHaveAudio,
+                    anyFfmpegPreferred = anyFfmpegPreferred,
+                    sharedPresentation = sharedPresentation,
+                    onProgress = onProgress,
+                    diagnostics = diagnostics
+                )
+            ) {
+                return
             }
         }
 
@@ -554,20 +595,209 @@ class VideoTransformEngine(private val context: Context) {
             .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
             .build()
 
-        runTransformer(
-            outputFile = outputFile,
-            remotePaths = inputPaths,
-            configureBuilder = {
-                setVideoMimeType(MimeTypes.VIDEO_H264)
-                setAudioMimeType(MimeTypes.AUDIO_AAC)
-                setEncoderFactory(buildEncoderFactory(targetBitrate))
-            },
-            start = { transformer ->
-                transformer.start(composition, outputFile.absolutePath)
-            },
-            onProgress = onProgress,
-            diagnostics = diagnostics
+        try {
+            runTransformer(
+                outputFile = outputFile,
+                remotePaths = inputPaths,
+                configureBuilder = {
+                    setVideoMimeType(MimeTypes.VIDEO_H264)
+                    setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    setEncoderFactory(buildEncoderFactory(targetBitrate))
+                },
+                start = { transformer ->
+                    transformer.start(composition, outputFile.absolutePath)
+                },
+                onProgress = onProgress,
+                diagnostics = diagnostics
+            )
+        } catch (e: InterruptedIOException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Media3 sequence merge failed; falling back to per-clip FFmpeg merge", e)
+            diagnostics?.recordFallback("merge_sequence_ffmpeg", e)
+            outputFile.delete()
+            transcodeAndConcatMergeParts(
+                inputPaths = inputPaths,
+                metas = metas,
+                outputFile = outputFile,
+                targetW = targetW,
+                targetH = targetH,
+                targetBitrate = targetBitrate,
+                quality = quality,
+                hasAnyAudio = hasAnyAudio,
+                allHaveAudio = false,
+                anyFfmpegPreferred = true,
+                sharedPresentation = sharedPresentation,
+                onProgress = onProgress,
+                diagnostics = diagnostics
+            )
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun transcodeAndConcatMergeParts(
+        inputPaths: List<Path>,
+        metas: List<VideoMetadata>,
+        outputFile: File,
+        targetW: Int,
+        targetH: Int,
+        targetBitrate: Int,
+        quality: VideoQuality,
+        hasAnyAudio: Boolean,
+        allHaveAudio: Boolean,
+        anyFfmpegPreferred: Boolean,
+        sharedPresentation: Presentation,
+        onProgress: (Int) -> Unit,
+        diagnostics: VideoEditDiagnosticSession?
+    ): Boolean {
+        val transmuxAudio = allHaveAudio && !anyFfmpegPreferred &&
+            Mp4LosslessRemuxer.canTransmuxAudioAcrossClips(context, inputPaths)
+        diagnostics?.recordEvent(
+            "slowMerge per-clip strategy(transmuxAudio=$transmuxAudio, allHaveAudio=$allHaveAudio, " +
+                "anyFfmpegPreferred=$anyFfmpegPreferred)"
         )
+        val partBaseDir = outputFile.parentFile?.takeIf { it.isDirectory && it.canWrite() }
+            ?: context.cacheDir
+        val partsDir = File(partBaseDir, ".vfiles_merge_parts_${System.nanoTime()}")
+        if (!partsDir.mkdirs() && !partsDir.isDirectory) {
+            return false
+        }
+        try {
+            val clipDurations = metas.map { it.durationMs.coerceAtLeast(1_000L) }
+            val totalDurationMs = clipDurations.sum().coerceAtLeast(1L)
+            val partFiles = ArrayList<File>(inputPaths.size)
+            var completedDurationMs = 0L
+
+            for (index in inputPaths.indices) {
+                val path = inputPaths[index]
+                val clipMeta = metas[index]
+                val clipDurationMs = clipDurations[index]
+                val partFile = File(partsDir, "part_$index.mp4")
+                val clipFfmpegOnly = anyFfmpegPreferred &&
+                    (VideoFormatDetector.isFfmpegPreferredContainer(path.fileName?.toString().orEmpty()) ||
+                        (hasAnyAudio && !clipMeta.hasAudio))
+                diagnostics?.recordEvent(
+                    "slowMerge part[$index/${inputPaths.size}] start: " +
+                        "${clipMeta.displayWidth}x${clipMeta.displayHeight} -> ${targetW}x${targetH} " +
+                        "(transmuxAudio=$transmuxAudio, ffmpegDirect=$clipFfmpegOnly)"
+                )
+                val baseStartMs = completedDurationMs
+                val partProgress: (Int) -> Unit = { partPct ->
+                    val weighted = baseStartMs + (clipDurationMs * partPct.coerceIn(0, 100)) / 100L
+                    val overall = ((weighted * 92L) / totalDurationMs).toInt().coerceIn(0, 92)
+                    onProgress(overall)
+                }
+                if (clipFfmpegOnly) {
+                    FfmpegFallbackEngine.transcodeMergePart(
+                        context = context,
+                        inputPath = path,
+                        outputFile = partFile,
+                        meta = clipMeta,
+                        targetWidth = targetW,
+                        targetHeight = targetH,
+                        targetVideoBitrateBps = targetBitrate,
+                        quality = quality,
+                        requireAudio = hasAnyAudio,
+                        onProgress = partProgress,
+                        diagnostics = diagnostics
+                    )
+                } else {
+                    val audioProcessors: List<AudioProcessor> = if (clipMeta.hasAudio && !transmuxAudio) {
+                        listOf(SonicAudioProcessor().apply { setOutputSampleRateHz(48_000) })
+                    } else {
+                        emptyList()
+                    }
+                    try {
+                        // Intermediate part files are deleted right after concat, so disable
+                        // streamable moov relocation to avoid multi-GB mdat shifts on close().
+                        runSingleItemTransformerWithSplitFallback(
+                            inputPath = path,
+                            mediaItem = MediaItem.fromUri(resolveInputUri(path)),
+                            audioProcessors = audioProcessors,
+                            videoEffects = listOf<Effect>(sharedPresentation),
+                            hasAudio = clipMeta.hasAudio,
+                            outputFile = partFile,
+                            targetBitrate = targetBitrate,
+                            streamableOutput = false,
+                            onProgress = partProgress,
+                            diagnostics = diagnostics
+                        )
+                    } catch (e: InterruptedIOException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Media3 merge part[$index] failed; falling back to FFmpeg", e)
+                        diagnostics?.recordFallback("merge_part_${index}_ffmpeg", e)
+                        partFile.delete()
+                        FfmpegFallbackEngine.transcodeMergePart(
+                            context = context,
+                            inputPath = path,
+                            outputFile = partFile,
+                            meta = clipMeta,
+                            targetWidth = targetW,
+                            targetHeight = targetH,
+                            targetVideoBitrateBps = targetBitrate,
+                            quality = quality,
+                            requireAudio = hasAnyAudio,
+                            onProgress = partProgress,
+                            diagnostics = diagnostics
+                        )
+                    }
+                }
+                partFiles.add(partFile)
+                completedDurationMs += clipDurationMs
+            }
+
+            diagnostics?.recordEvent("slowMerge lossless concat ${partFiles.size} transcoded parts")
+            val concatOk = try {
+                Mp4LosslessRemuxer.mergeLossless(
+                    inputFiles = partFiles,
+                    outputFile = outputFile,
+                    onProgress = { concatPct ->
+                        onProgress(92 + (concatPct.coerceIn(0, 100) * 8) / 100)
+                    },
+                    onWarning = { diagnostics?.recordWarning(it) }
+                )
+                true
+            } catch (e: InterruptedIOException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Lossless concat of transcoded parts failed, falling back to sequence", e)
+                diagnostics?.recordFallback("slow_merge_part_concat", e)
+                outputFile.delete()
+                false
+            }
+            if (concatOk) {
+                onProgress(100)
+                return true
+            }
+
+            // Fallback: all parts are already uniform H.264/AAC at targetW x targetH,
+            // so sequence merge avoids cross-resolution hardware decoder stalls.
+            val uniformItems = partFiles.map { file ->
+                EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(file))).build()
+            }
+            val uniformComposition = Composition.Builder(
+                buildSequence(uniformItems, hasAnyAudio)
+            )
+                .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC)
+                .build()
+            runTransformer(
+                outputFile = outputFile,
+                configureBuilder = {
+                    setVideoMimeType(MimeTypes.VIDEO_H264)
+                    setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    setEncoderFactory(buildEncoderFactory(targetBitrate))
+                },
+                start = { transformer ->
+                    transformer.start(uniformComposition, outputFile.absolutePath)
+                },
+                onProgress = onProgress,
+                diagnostics = diagnostics
+            )
+            return true
+        } finally {
+            runCatching { partsDir.deleteRecursively() }
+        }
     }
 
     /**

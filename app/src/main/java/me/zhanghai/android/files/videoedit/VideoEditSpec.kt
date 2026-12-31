@@ -21,13 +21,24 @@ import kotlin.math.roundToInt
 
 object VideoFormatDetector {
     private val EDITABLE_EXTENSIONS = setOf(
-        "mp4", "m4v", "mov", "mkv", "webm", "3gp", "3gpp", "ts", "m2ts", "avi", "flv", "mpg", "mpeg"
+        "mp4", "m4v", "mov", "mkv", "webm", "3gp", "3gpp",
+        "ts", "m2ts", "mts", "avi", "wmv", "asf", "flv", "f4v",
+        "mpg", "mpeg", "vob", "rmvb", "rm", "ogv"
+    )
+
+    // Containers that Android Media3 does not natively demux; route straight to FFmpeg fallback.
+    private val FFMPEG_PREFERRED_EXTENSIONS = setOf(
+        "wmv", "asf", "rmvb", "rm", "vob", "ogv"
     )
 
     fun isEditableVideoFileName(fileName: String): Boolean {
-        val dot = fileName.lastIndexOf('.')
-        if (dot <= 0 || dot == fileName.lastIndex) return false
-        return fileName.substring(dot + 1).lowercase() in EDITABLE_EXTENSIONS
+        val ext = extractLowerExtension(fileName) ?: return false
+        return ext in EDITABLE_EXTENSIONS
+    }
+
+    fun isFfmpegPreferredContainer(fileName: String): Boolean {
+        val ext = extractLowerExtension(fileName) ?: return false
+        return ext in FFMPEG_PREFERRED_EXTENSIONS
     }
 
     fun isEditableVideo(file: FileItem): Boolean {
@@ -37,6 +48,12 @@ object VideoFormatDetector {
 
     fun canMergeSelection(files: Collection<FileItem>): Boolean =
         files.size >= 2 && files.all { isEditableVideo(it) }
+
+    private fun extractLowerExtension(fileName: String): String? {
+        val dot = fileName.lastIndexOf('.')
+        if (dot <= 0 || dot == fileName.lastIndex) return null
+        return fileName.substring(dot + 1).lowercase(Locale.ROOT)
+    }
 }
 
 /**

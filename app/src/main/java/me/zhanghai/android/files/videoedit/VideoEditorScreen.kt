@@ -184,10 +184,16 @@ fun VideoEditorScreen(
 
     // Player & playback position (reuse open remote SeekableByteChannel across preview seeks;
     // prefer standard hardware base-layer decoding for compatible Dolby Vision profiles so
-    // offscreen TextureView preview does not fail on proprietary Dolby decoders).
+    // offscreen TextureView preview does not fail on proprietary Dolby decoders; fall back to
+    // FFmpeg still-frame preview for legacy containers/codecs such as WMV/ASF/RMVB/DivX).
     var useDefaultCodecSelector by remember(sourcePath) { mutableStateOf(false) }
-    val managedRemoteFactory = remember(context, sourcePath, isRemoteSource, useDefaultCodecSelector) {
-        if (isRemoteSource) {
+    var ffmpegPreviewMode by remember(sourcePath) {
+        mutableStateOf(VideoFormatDetector.isFfmpegPreferredContainer(fileName))
+    }
+    var ffmpegPreviewFrame by remember(sourcePath) { mutableStateOf<ImageBitmap?>(null) }
+    var ffmpegPreviewRequestMs by remember(sourcePath) { mutableLongStateOf(0L) }
+    val managedRemoteFactory = remember(context, sourcePath, isRemoteSource, useDefaultCodecSelector, ffmpegPreviewMode) {
+        if (isRemoteSource && !ffmpegPreviewMode) {
             PathSeekableDataSource.managedFactoryFor(
                 uriToPath = mapOf(uri to sourcePath),
                 fallbackFactory = DefaultDataSource.Factory(context)
@@ -196,7 +202,7 @@ fun VideoEditorScreen(
             null
         }
     }
-    val player = remember(context, uri, managedRemoteFactory, useDefaultCodecSelector) {
+    val player = remember(context, uri, managedRemoteFactory, useDefaultCodecSelector, ffmpegPreviewMode) {
         val renderersFactory = DefaultRenderersFactory(context).apply {
             if (!useDefaultCodecSelector) {
                 setMediaCodecSelector(DolbyVisionFallbackCodecSelector)
@@ -208,9 +214,11 @@ fun VideoEditorScreen(
                 setMediaSourceFactory(DefaultMediaSourceFactory(managedRemoteFactory))
             }
         }.build().apply {
-            setMediaItem(MediaItem.fromUri(uri))
-            repeatMode = Player.REPEAT_MODE_ONE
-            prepare()
+            if (!ffmpegPreviewMode) {
+                setMediaItem(MediaItem.fromUri(uri))
+                repeatMode = Player.REPEAT_MODE_ONE
+                prepare()
+            }
             playWhenReady = false
         }
     }
@@ -230,9 +238,12 @@ fun VideoEditorScreen(
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 // Rare Dolby Vision Profile 5 inputs have no HEVC base layer; fall back to the
-                // platform default selector once so they can still attempt Dolby decoding.
+                // platform default selector once. If ExoPlayer still cannot decode (e.g. legacy
+                // AVI/DivX/WMV3), switch to FFmpeg still-frame preview mode.
                 if (!useDefaultCodecSelector) {
                     useDefaultCodecSelector = true
+                } else {
+                    ffmpegPreviewMode = true
                 }
             }
 
@@ -272,9 +283,27 @@ fun VideoEditorScreen(
         onDispose { player.removeListener(listener) }
     }
 
+    LaunchedEffect(sourcePath, ffmpegPreviewMode, ffmpegPreviewRequestMs) {
+        if (!ffmpegPreviewMode) return@LaunchedEffect
+        if (ffmpegPreviewRequestMs > 0L) {
+            delay(120L)
+        }
+        val frame = withContext(Dispatchers.IO) {
+            FfmpegFallbackEngine.extractFrameAtMs(
+                context = context,
+                path = sourcePath,
+                timeMs = ffmpegPreviewRequestMs
+            )?.asImageBitmap()
+        }
+        if (frame != null) {
+            ffmpegPreviewFrame = frame
+        }
+    }
+
     LaunchedEffect(sourcePath) {
         fastTrimCheck = null
         filmstrip = List(FILMSTRIP_SLOT_COUNT) { null }
+        val preferFfmpeg = VideoFormatDetector.isFfmpegPreferredContainer(fileName)
         coroutineScope {
             val metaDeferred = async(Dispatchers.IO) {
                 runCatching { VideoMediaInspector.inspect(context, sourcePath) }.getOrNull()
@@ -284,20 +313,49 @@ fun VideoEditorScreen(
             }
             val uiScope = this
             val thumbsJob = launch(Dispatchers.IO) {
-                VideoMediaInspector.extractFilmstripThumbnails(
-                    context = context,
-                    uri = uri,
-                    count = FILMSTRIP_SLOT_COUNT,
-                    shouldContinue = { isActive },
-                    onFrameDecoded = { index, bitmap ->
-                        val imageBitmap = bitmap.asImageBitmap()
-                        uiScope.launch(Dispatchers.Main.immediate) {
-                            if (index in 0 until FILMSTRIP_SLOT_COUNT) {
-                                filmstrip = filmstrip.toMutableList().also { it[index] = imageBitmap }
+                var decodedCount = 0
+                if (!preferFfmpeg) {
+                    val decoded = VideoMediaInspector.extractFilmstripThumbnails(
+                        context = context,
+                        uri = uri,
+                        count = FILMSTRIP_SLOT_COUNT,
+                        shouldContinue = { isActive },
+                        onFrameDecoded = { index, bitmap ->
+                            decodedCount++
+                            val imageBitmap = bitmap.asImageBitmap()
+                            uiScope.launch(Dispatchers.Main.immediate) {
+                                if (index in 0 until FILMSTRIP_SLOT_COUNT) {
+                                    filmstrip = filmstrip.toMutableList().also { it[index] = imageBitmap }
+                                }
                             }
                         }
+                    )
+                    decodedCount = maxOf(decodedCount, decoded.size)
+                }
+                if (decodedCount == 0 && isActive) {
+                    val metaForThumbs = metaDeferred.await()
+                    val durMs = metaForThumbs?.durationMs ?: 0L
+                    if (durMs > 0L) {
+                        FfmpegFallbackEngine.extractFilmstripThumbnails(
+                            context = context,
+                            path = sourcePath,
+                            durationMs = durMs,
+                            count = FILMSTRIP_SLOT_COUNT,
+                            shouldContinue = { isActive },
+                            onFrameDecoded = { index, bitmap ->
+                                val imageBitmap = bitmap.asImageBitmap()
+                                uiScope.launch(Dispatchers.Main.immediate) {
+                                    if (index in 0 until FILMSTRIP_SLOT_COUNT) {
+                                        filmstrip = filmstrip.toMutableList().also { it[index] = imageBitmap }
+                                    }
+                                    if (index == 0 && ffmpegPreviewMode && ffmpegPreviewFrame == null) {
+                                        ffmpegPreviewFrame = imageBitmap
+                                    }
+                                }
+                            }
+                        )
                     }
-                )
+                }
             }
             val meta = metaDeferred.await()
             metadata = meta
@@ -458,8 +516,11 @@ fun VideoEditorScreen(
                 cropPreset = cropPreset,
                 isPlaying = isPlaying,
                 isScrubbing = isScrubbingTrim || isScrubbingPreview,
+                ffmpegPreviewMode = ffmpegPreviewMode,
+                ffmpegPreviewFrame = ffmpegPreviewFrame,
                 onCropRectChange = { cropRect = it },
                 onTogglePlay = {
+                    if (ffmpegPreviewMode) return@VideoPreviewStage
                     if (player.isPlaying) {
                         player.pause()
                     } else {
@@ -518,9 +579,13 @@ fun VideoEditorScreen(
                             onSeekFinished = {
                                 isScrubbingPreview = false
                                 currentPositionMs = previewScrubPositionMs
-                                player.pause()
-                                player.setSeekParameters(SeekParameters.EXACT)
-                                player.seekTo(previewScrubPositionMs)
+                                if (ffmpegPreviewMode) {
+                                    ffmpegPreviewRequestMs = previewScrubPositionMs
+                                } else {
+                                    player.pause()
+                                    player.setSeekParameters(SeekParameters.EXACT)
+                                    player.seekTo(previewScrubPositionMs)
+                                }
                             }
                         )
                     }
@@ -554,22 +619,30 @@ fun VideoEditorScreen(
                             },
                             onRangeChangeFinished = {
                                 isScrubbingTrim = false
-                                player.pause()
-                                player.setSeekParameters(SeekParameters.EXACT)
                                 val seekTarget = if (lastMovedTrimEnd) trimEndMs else trimStartMs
                                 currentPositionMs = seekTarget
-                                player.seekTo(seekTarget)
+                                if (ffmpegPreviewMode) {
+                                    ffmpegPreviewRequestMs = seekTarget
+                                } else {
+                                    player.pause()
+                                    player.setSeekParameters(SeekParameters.EXACT)
+                                    player.seekTo(seekTarget)
+                                }
                             },
                             onNudgeRange = { newStart, newEnd, movedEnd ->
                                 isScrubbingTrim = false
                                 lastMovedTrimEnd = movedEnd
                                 trimStartMs = newStart
                                 trimEndMs = newEnd
-                                player.pause()
-                                player.setSeekParameters(SeekParameters.EXACT)
                                 val seekTarget = if (movedEnd) newEnd else newStart
                                 currentPositionMs = seekTarget
-                                player.seekTo(seekTarget)
+                                if (ffmpegPreviewMode) {
+                                    ffmpegPreviewRequestMs = seekTarget
+                                } else {
+                                    player.pause()
+                                    player.setSeekParameters(SeekParameters.EXACT)
+                                    player.seekTo(seekTarget)
+                                }
                             },
                             onQuickModeChange = { quickTrim = it },
                             onQualityChange = { quality = it }
@@ -624,6 +697,8 @@ private fun VideoPreviewStage(
     cropPreset: CropAspectPreset,
     isPlaying: Boolean,
     isScrubbing: Boolean,
+    ffmpegPreviewMode: Boolean,
+    ffmpegPreviewFrame: ImageBitmap?,
     onCropRectChange: (VideoCropRect) -> Unit,
     onTogglePlay: () -> Unit,
     modifier: Modifier = Modifier
@@ -665,20 +740,59 @@ private fun VideoPreviewStage(
             ),
         contentAlignment = Alignment.Center
     ) {
-        ContentFrame(
-            player = player,
-            surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    if (selectedTab == VideoEditTab.ROTATE_FLIP) {
-                        scaleX = rotateFlip.scaleX * rotationFitScale
-                        scaleY = rotateFlip.scaleY * rotationFitScale
-                        rotationZ = rotateFlip.normalizedRotationDegrees.toFloat()
+        if (ffmpegPreviewMode) {
+            if (ffmpegPreviewFrame != null) {
+                Image(
+                    bitmap = ffmpegPreviewFrame,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            if (selectedTab == VideoEditTab.ROTATE_FLIP) {
+                                scaleX = rotateFlip.scaleX * rotationFitScale
+                                scaleY = rotateFlip.scaleY * rotationFitScale
+                                rotationZ = rotateFlip.normalizedRotationDegrees.toFloat()
+                            }
+                        }
+                )
+            } else {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    modifier = Modifier.size(32.dp),
+                    strokeWidth = 3.dp
+                )
+            }
+            Surface(
+                color = Color.Black.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.video_edit_ffmpeg_preview_badge),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        } else {
+            ContentFrame(
+                player = player,
+                surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (selectedTab == VideoEditTab.ROTATE_FLIP) {
+                            scaleX = rotateFlip.scaleX * rotationFitScale
+                            scaleY = rotateFlip.scaleY * rotationFitScale
+                            rotationZ = rotateFlip.normalizedRotationDegrees.toFloat()
+                        }
                     }
-                }
-        )
+            )
+        }
 
         if (selectedTab == VideoEditTab.CROP && fittedRect.width > 1f && fittedRect.height > 1f) {
             CropOverlay(
@@ -696,7 +810,7 @@ private fun VideoPreviewStage(
         } else {
             Alignment.Center
         }
-        if (!isScrubbing && (!isPlaying || selectedTab == VideoEditTab.CROP)) {
+        if (!ffmpegPreviewMode && !isScrubbing && (!isPlaying || selectedTab == VideoEditTab.CROP)) {
             IconButton(
                 onClick = onTogglePlay,
                 modifier = Modifier

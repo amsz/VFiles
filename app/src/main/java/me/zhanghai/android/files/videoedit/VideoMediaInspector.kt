@@ -65,63 +65,111 @@ object VideoMediaInspector {
     }
 
     fun inspect(context: Context, path: Path): VideoMetadata {
-        if (path.isLinuxPath) {
-            return inspect(path.toFile())
+        val platformMeta = runCatching {
+            if (path.isLinuxPath) {
+                inspect(path.toFile())
+            } else {
+                val meta = inspect(context, path.fileProviderUri)
+                if (meta.fileSizeBytes > 0L) {
+                    meta
+                } else {
+                    val pathSize = runCatching { Files.size(path) }.getOrDefault(0L).coerceAtLeast(0L)
+                    if (pathSize > 0L) meta.copy(fileSizeBytes = pathSize) else meta
+                }
+            }
+        }.getOrNull()
+        if (platformMeta != null && platformMeta.durationMs > 0L &&
+            platformMeta.rawWidth > 0 && platformMeta.rawHeight > 0
+        ) {
+            return platformMeta
         }
-        val meta = inspect(context, path.fileProviderUri)
-        if (meta.fileSizeBytes > 0L) return meta
-        val pathSize = runCatching { Files.size(path) }.getOrDefault(0L).coerceAtLeast(0L)
-        return if (pathSize > 0L) meta.copy(fileSizeBytes = pathSize) else meta
+        val ffMeta = FfmpegFallbackEngine.inspectMetadata(context, path)
+        if (ffMeta != null && ffMeta.durationMs > 0L) {
+            return ffMeta
+        }
+        return platformMeta ?: VideoMetadata(
+            durationMs = 0L,
+            rawWidth = 0,
+            rawHeight = 0,
+            rotationDegrees = 0,
+            bitrateBps = 0,
+            frameRate = 30f,
+            hasAudio = false
+        )
     }
 
     /**
      * Inspects video metadata and extracts a representative thumbnail using a single
      * [MediaMetadataRetriever] session so callers like [VideoMergeScreen] avoid initializing
-     * two separate cross-process retriever instances per clip.
+     * two separate cross-process retriever instances per clip. Falls back to FFprobe/FFmpeg for
+     * legacy containers (WMV, legacy AVI, RMVB, etc.).
      */
     fun inspectWithThumbnail(
         context: Context,
         path: Path,
         maxSizePx: Int = 160
     ): Pair<VideoMetadata, Bitmap?> {
-        if (path.isLinuxPath) {
-            val file = path.toFile()
-            val retriever = MediaMetadataRetriever()
-            val (base, thumbnail) = try {
-                retriever.setDataSource(file.absolutePath)
-                val meta = readRetrieverMetadata(retriever)
-                val thumb = runCatching {
-                    extractFirstFrame(retriever, maxSizePx)
-                }.getOrNull()
-                meta to thumb
-            } finally {
-                runCatching { retriever.release() }
+        val platformResult = runCatching {
+            if (path.isLinuxPath) {
+                val file = path.toFile()
+                val retriever = MediaMetadataRetriever()
+                val (base, thumbnail) = try {
+                    retriever.setDataSource(file.absolutePath)
+                    val meta = readRetrieverMetadata(retriever)
+                    val thumb = runCatching {
+                        extractFirstFrame(retriever, maxSizePx)
+                    }.getOrNull()
+                    meta to thumb
+                } finally {
+                    runCatching { retriever.release() }
+                }
+                finalizeFileMetadata(file, base) to thumbnail
+            } else {
+                val uri = path.fileProviderUri
+                val retriever = MediaMetadataRetriever()
+                val (base, thumbnail) = try {
+                    setRetrieverDataSource(retriever, context, uri)
+                    val meta = readRetrieverMetadata(retriever)
+                    val thumb = runCatching {
+                        extractFirstFrame(retriever, maxSizePx)
+                    }.getOrNull()
+                    meta to thumb
+                } finally {
+                    runCatching { retriever.release() }
+                }
+                val sizeBytes = queryUriFileSize(context, uri)
+                var meta = enrichWithExtractor(base.copy(fileSizeBytes = sizeBytes)) { extractor ->
+                    extractor.setDataSource(context, uri, null)
+                }
+                if (meta.fileSizeBytes <= 0L) {
+                    val pathSize = runCatching { Files.size(path) }.getOrDefault(0L).coerceAtLeast(0L)
+                    if (pathSize > 0L) {
+                        meta = meta.copy(fileSizeBytes = pathSize)
+                    }
+                }
+                meta to thumbnail
             }
-            return finalizeFileMetadata(file, base) to thumbnail
+        }.getOrNull()
+
+        val meta = if (platformResult != null &&
+            platformResult.first.durationMs > 0L &&
+            platformResult.first.rawWidth > 0 &&
+            platformResult.first.rawHeight > 0
+        ) {
+            platformResult.first
+        } else {
+            FfmpegFallbackEngine.inspectMetadata(context, path)
+                ?: platformResult?.first
+                ?: VideoMetadata(0L, 0, 0, 0, 0, 30f, false)
         }
-        val uri = path.fileProviderUri
-        val retriever = MediaMetadataRetriever()
-        val (base, thumbnail) = try {
-            setRetrieverDataSource(retriever, context, uri)
-            val meta = readRetrieverMetadata(retriever)
-            val thumb = runCatching {
-                extractFirstFrame(retriever, maxSizePx)
-            }.getOrNull()
-            meta to thumb
-        } finally {
-            runCatching { retriever.release() }
-        }
-        val sizeBytes = queryUriFileSize(context, uri)
-        var meta = enrichWithExtractor(base.copy(fileSizeBytes = sizeBytes)) { extractor ->
-            extractor.setDataSource(context, uri, null)
-        }
-        if (meta.fileSizeBytes <= 0L) {
-            val pathSize = runCatching { Files.size(path) }.getOrDefault(0L).coerceAtLeast(0L)
-            if (pathSize > 0L) {
-                meta = meta.copy(fileSizeBytes = pathSize)
-            }
-        }
-        return meta to thumbnail
+        val thumb = platformResult?.second ?: FfmpegFallbackEngine.extractFrameAtMs(
+            context = context,
+            path = path,
+            timeMs = 0L,
+            maxWidthPx = maxSizePx,
+            maxHeightPx = maxSizePx
+        )
+        return meta to thumb
     }
 
     fun inspect(file: File): VideoMetadata {

@@ -69,6 +69,7 @@ commons-net = { module = "commons-net:commons-net", version = "3.13.0" }
 # and this is the last commit built on OkHttp (later releases moved to Ktor).
 dav4jvm = { module = "com.github.bitfireAT:dav4jvm", version = "02fe1a95e6" }
 dcerpc = { module = "com.rapid7.client:dcerpc", version = "0.12.13" }
+ffmpeg-kit = { module = "io.github.jamaismagic.ffmpeg:ffmpeg-kit-main-full-gpl-16kb", version = "6.1.4" }
 ftpserver-core = { module = "org.apache.ftpserver:ftpserver-core", version = "1.2.1" }
 guava = { module = "com.google.guava:guava", version = "33.7.2-android" }
 # Guava conflicts with com.google.guava:listenablefuture:1.0 pulled in by AndroidX Core.

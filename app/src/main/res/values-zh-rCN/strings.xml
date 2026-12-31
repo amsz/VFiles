@@ -883,6 +883,7 @@
     <string name="video_edit_title">编辑视频</string>
     <string name="video_edit_action_export">导出</string>
     <string name="video_edit_loading_metadata">正在读取视频信息…</string>
+    <string name="video_edit_ffmpeg_preview_badge">兼容模式预览（导出为 MP4）</string>
     <string name="video_edit_tab_trim">裁剪时长</string>
     <string name="video_edit_tab_rotate_flip">旋转翻转</string>
     <string name="video_edit_tab_crop">画面裁剪</string>

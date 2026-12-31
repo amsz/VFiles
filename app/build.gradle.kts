@@ -38,8 +38,11 @@ android {
         //noinspection OldTargetApi
         targetSdk = 36
         versionCode = providers.of(MinutesSince2024::class) {}.get()
-        versionName = "3.10.3"
+        versionName = "3.11.0"
         resValue("string", "app_version", "$versionName ($versionCode)")
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
         buildConfigField(
             "String", "FILE_PROVIDIER_AUTHORITY", "APPLICATION_ID + \".file_provider\""
         )
@@ -238,6 +241,7 @@ dependencies {
         exclude(group = "com.hierynomus", module = "smbj")
         exclude(group = "org.bouncycastle", module = "bcprov-jdk18on")
     }
+    implementation(libs.ffmpeg.kit)
     implementation(libs.ftpserver.core)
     implementation(libs.guava)
     implementation(libs.guava.listenablefuture)

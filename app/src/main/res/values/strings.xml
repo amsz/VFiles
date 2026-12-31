@@ -1053,6 +1053,7 @@
     <string name="video_edit_title">Edit video</string>
     <string name="video_edit_action_export">Export</string>
     <string name="video_edit_loading_metadata">Loading video info…</string>
+    <string name="video_edit_ffmpeg_preview_badge">Compatibility preview (exports as MP4)</string>
     <string name="video_edit_tab_trim">Trim</string>
     <string name="video_edit_tab_rotate_flip">Rotate &amp; Flip</string>
     <string name="video_edit_tab_crop">Crop</string>

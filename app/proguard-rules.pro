@@ -54,3 +54,8 @@
 
 # SMBJ-RPC
 -dontwarn java.rmi.UnmarshalException
+
+# FFmpegKit (JNI callbacks & native bridge)
+-keep class com.arthenica.ffmpegkit.** { *; }
+-keep class com.arthenica.smartexception.** { *; }
+-dontwarn com.arthenica.smartexception.**
