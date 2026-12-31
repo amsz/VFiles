@@ -38,7 +38,7 @@ android {
         //noinspection OldTargetApi
         targetSdk = 36
         versionCode = providers.of(MinutesSince2024::class) {}.get()
-        versionName = "3.11.3"
+        versionName = "3.12.0"
         resValue("string", "app_version", "$versionName ($versionCode)")
         ndk {
             abiFilters += "arm64-v8a"
@@ -176,13 +176,14 @@ baselineProfile {
     mergeIntoMain = true
 }
 
-// Always name the assembled APK "VFiles-v<versionName>.apk" so the file name carries the current
-// version. This is the name users see on the GitHub Releases page.
+// Always name the assembled APK "VFiles-v<versionName>[-<abi>].apk" so the file name carries both
+// the current version and the targeted ABI when single-ABI packaging is configured.
 androidComponents {
     onVariants { variant ->
+        val abiSuffix = android.defaultConfig.ndk.abiFilters.singleOrNull()?.let { "-$it" }.orEmpty()
         variant.outputs.forEach { output ->
             (output as? VariantOutputImpl)?.outputFileName
-                ?.set("VFiles-v${android.defaultConfig.versionName}.apk")
+                ?.set("VFiles-v${android.defaultConfig.versionName}$abiSuffix.apk")
         }
     }
 }

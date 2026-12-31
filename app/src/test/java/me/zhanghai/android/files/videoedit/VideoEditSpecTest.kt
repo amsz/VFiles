@@ -16,19 +16,30 @@ class VideoEditSpecTest {
     @Test
     fun videoQualityBitrateOrderingAndBounds() {
         val high = VideoQuality.HIGH.resolveTargetVideoBitrateBps(1920, 1080, 30f, 12_000_000)
+        val clear = VideoQuality.CLEAR.resolveTargetVideoBitrateBps(1920, 1080, 30f, 12_000_000)
         val medium = VideoQuality.MEDIUM.resolveTargetVideoBitrateBps(1920, 1080, 30f, 12_000_000)
         val low = VideoQuality.LOW.resolveTargetVideoBitrateBps(1920, 1080, 30f, 12_000_000)
 
-        assertTrue("Expected HIGH ($high) > MEDIUM ($medium)", high > medium)
+        assertEquals(
+            listOf(VideoQuality.HIGH, VideoQuality.CLEAR, VideoQuality.MEDIUM, VideoQuality.LOW),
+            VideoQuality.DISPLAY_ORDER
+        )
+        assertEquals(VideoQuality.entries.toSet(), VideoQuality.DISPLAY_ORDER.toSet())
+        assertTrue("Expected HIGH ($high) > CLEAR ($clear)", high > clear)
+        assertTrue("Expected CLEAR ($clear) > MEDIUM ($medium)", clear > medium)
         assertTrue("Expected MEDIUM ($medium) > LOW ($low)", medium > low)
-        assertTrue("LOW should stay above floor", low >= 300_000)
-        assertTrue("HIGH should not vastly exceed source", high <= 15_000_000)
+        assertTrue("LOW should stay above floor", low >= 280_000)
+        assertTrue("HIGH should compress below source bitrate", high < 12_000_000)
     }
 
     @Test
     fun videoQualityCapsLowBitrateSource() {
+        val high = VideoQuality.HIGH.resolveTargetVideoBitrateBps(1920, 1080, 30f, 1_500_000)
+        val clear = VideoQuality.CLEAR.resolveTargetVideoBitrateBps(1920, 1080, 30f, 1_500_000)
         val medium = VideoQuality.MEDIUM.resolveTargetVideoBitrateBps(1920, 1080, 30f, 1_500_000)
-        assertTrue("MEDIUM should compress 1.5 Mbps source ($medium)", medium <= 1_100_000)
+        assertTrue("HIGH should compress 1.5 Mbps source ($high)", high <= 1_350_000)
+        assertTrue("CLEAR should compress below HIGH ($clear < $high)", clear < high)
+        assertTrue("MEDIUM should compress 1.5 Mbps source ($medium)", medium <= 800_000)
     }
 
     @Test

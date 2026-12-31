@@ -332,7 +332,7 @@ private fun VideoQualityPreference() {
     BottomSheetListPreference(
         title = stringResource(R.string.settings_video_quality_title),
         icon = painterResource(R.drawable.video_icon_white_24dp),
-        entries = VideoQuality.entries,
+        entries = VideoQuality.DISPLAY_ORDER,
         entryLabel = { entries[it.ordinal] },
         value = quality,
         onValueChange = { Settings.VIDEO_QUALITY.putValue(it) }

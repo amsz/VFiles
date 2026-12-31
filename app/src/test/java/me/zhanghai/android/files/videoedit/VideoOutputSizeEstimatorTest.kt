@@ -47,6 +47,13 @@ class VideoOutputSizeEstimatorTest {
             quickMode = false,
             quality = VideoQuality.HIGH
         )!!
+        val clear = VideoOutputSizeEstimator.estimateTrim(
+            metadata = sample1080p,
+            startMs = 0L,
+            endMs = 60_000L,
+            quickMode = false,
+            quality = VideoQuality.CLEAR
+        )!!
         val medium = VideoOutputSizeEstimator.estimateTrim(
             metadata = sample1080p,
             startMs = 0L,
@@ -69,7 +76,8 @@ class VideoOutputSizeEstimatorTest {
             quality = VideoQuality.MEDIUM
         )!!
 
-        assertTrue(high.estimatedBytes > medium.estimatedBytes)
+        assertTrue(high.estimatedBytes > clear.estimatedBytes)
+        assertTrue(clear.estimatedBytes > medium.estimatedBytes)
         assertTrue(medium.estimatedBytes > low.estimatedBytes)
         assertTrue(medium.estimatedBytes > noAudioMedium.estimatedBytes)
     }

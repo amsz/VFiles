@@ -453,15 +453,22 @@ internal fun VideoQualitySelectorRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            VideoQuality.entries.forEachIndexed { index, item ->
+            val ordered = VideoQuality.DISPLAY_ORDER
+            ordered.forEachIndexed { index, item ->
                 SegmentedButton(
                     selected = quality == item,
                     onClick = { onQualityChange(item) },
                     shape = SegmentedButtonDefaults.itemShape(
                         index = index,
-                        count = VideoQuality.entries.size
+                        count = ordered.size
                     ),
-                    label = { Text(entries[item.ordinal]) }
+                    label = {
+                        Text(
+                            text = entries[item.ordinal],
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 )
             }
         }

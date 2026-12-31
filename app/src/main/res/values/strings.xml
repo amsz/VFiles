@@ -919,9 +919,10 @@
     </string-array>
     <string name="settings_video_quality_title">Video quality</string>
     <string-array name="settings_video_quality_entries">
-        <item>High</item>
-        <item>Medium</item>
-        <item>Low</item>
+        <item>Best</item>
+        <item>Balanced</item>
+        <item>Compact</item>
+        <item>Clear</item>
     </string-array>
     <string name="settings_remote_video_export_directory_title">Remote video export directory</string>
     <string name="settings_video_edit_logs_title">Open video transform logs</string>

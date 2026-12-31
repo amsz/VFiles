@@ -718,9 +718,10 @@
     </string-array>
     <string name="settings_video_quality_title">视频质量</string>
     <string-array name="settings_video_quality_entries">
-        <item>高</item>
-        <item>中</item>
-        <item>低</item>
+        <item>极佳</item>
+        <item>均衡</item>
+        <item>省流</item>
+        <item>清晰</item>
     </string-array>
     <string name="settings_remote_video_export_directory_title">远程视频导出目录</string>
     <string name="settings_video_edit_logs_title">打开视频转换日志</string>
@@ -885,7 +886,7 @@
     <string name="video_edit_action_export">导出</string>
     <string name="video_edit_loading_metadata">正在读取视频信息…</string>
     <string name="video_edit_ffmpeg_preview_badge">兼容模式预览（导出为 MP4）</string>
-    <string name="video_edit_tab_trim">裁剪时长</string>
+    <string name="video_edit_tab_trim">剪辑时长</string>
     <string name="video_edit_tab_rotate_flip">旋转翻转</string>
     <string name="video_edit_tab_crop">画面裁剪</string>
     <string name="video_trim_start_format">开始 %1$s</string>

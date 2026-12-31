@@ -14,24 +14,30 @@ import kotlin.math.roundToInt
 /**
  * Output video quality preset shared by Settings and all re-encoding video operations
  * (Slow Trim, Merge, Rotate & Flip with re-encode, Crop).
+ *
+ * Existing enum ordinals (`HIGH=0`, `MEDIUM=1`, `LOW=2`) are kept stable so persisted
+ * `EnumSetting` values never shift on upgrade; `CLEAR` is appended at ordinal 3 and presented
+ * second via [DISPLAY_ORDER].
  */
 @Parcelize
 enum class VideoQuality : Parcelable {
     HIGH,
     MEDIUM,
-    LOW;
+    LOW,
+    CLEAR;
 
     val audioBitrateBps: Int
         get() = when (this) {
-            HIGH -> 192_000
+            HIGH -> 160_000
+            CLEAR -> 128_000
             MEDIUM -> 128_000
             LOW -> 96_000
         }
 
     /**
      * Computes a sensible H.264 target video bitrate (bps) for [width]x[height] at [frameRate],
-     * bounded so we avoid unnecessary bloat on low-bitrate sources while guaranteeing meaningful
-     * compression for [MEDIUM] and [LOW].
+     * bounded strictly below [sourceBitrateBps] across all 4 tiers so slow re-encoding reliably
+     * reduces output file size.
      */
     fun resolveTargetVideoBitrateBps(
         width: Int,
@@ -45,9 +51,10 @@ enum class VideoQuality : Parcelable {
         val pixelsPerSecond = safeW.toDouble() * safeH.toDouble() * safeFps.toDouble()
 
         val (bpp, minBps, maxBps, sourceScale, sourceFloor) = when (this) {
-            HIGH -> BitrateProfile(0.15, 1_500_000, 20_000_000, 1.15, 1_000_000)
-            MEDIUM -> BitrateProfile(0.08, 800_000, 10_000_000, 0.72, 500_000)
-            LOW -> BitrateProfile(0.04, 400_000, 5_000_000, 0.42, 300_000)
+            HIGH -> BitrateProfile(0.12, 1_200_000, 16_000_000, 0.88, 800_000)
+            CLEAR -> BitrateProfile(0.085, 900_000, 12_000_000, 0.68, 600_000)
+            MEDIUM -> BitrateProfile(0.055, 600_000, 8_000_000, 0.48, 450_000)
+            LOW -> BitrateProfile(0.032, 350_000, 4_500_000, 0.30, 280_000)
         }
 
         val estimated = (pixelsPerSecond * bpp).roundToInt().coerceIn(minBps, maxBps)
@@ -65,4 +72,9 @@ enum class VideoQuality : Parcelable {
         val sourceScale: Double,
         val sourceFloor: Int
     )
+
+    companion object {
+        /** Canonical highest-to-lowest display order for UI selectors and Settings. */
+        val DISPLAY_ORDER: List<VideoQuality> = listOf(HIGH, CLEAR, MEDIUM, LOW)
+    }
 }
