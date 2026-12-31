@@ -38,7 +38,7 @@ android {
         //noinspection OldTargetApi
         targetSdk = 36
         versionCode = providers.of(MinutesSince2024::class) {}.get()
-        versionName = "3.11.0"
+        versionName = "3.11.2"
         resValue("string", "app_version", "$versionName ($versionCode)")
         ndk {
             abiFilters += "arm64-v8a"

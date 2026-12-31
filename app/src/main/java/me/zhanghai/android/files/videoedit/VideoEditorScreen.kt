@@ -133,6 +133,30 @@ private enum class CropAspectPreset(val label: String, val ratio: Float?) {
     RATIO_3_4("3:4", 3f / 4f)
 }
 
+private data class CropAspectChip(
+    val primary: CropAspectPreset,
+    val secondary: CropAspectPreset? = null
+) {
+    fun isSelected(current: CropAspectPreset): Boolean =
+        current == primary || (secondary != null && current == secondary)
+
+    fun nextPresetOnClick(current: CropAspectPreset): CropAspectPreset = when {
+        secondary == null -> primary
+        current == primary -> secondary
+        else -> primary
+    }
+
+    fun displayedPreset(current: CropAspectPreset): CropAspectPreset =
+        if (secondary != null && current == secondary) secondary else primary
+}
+
+private val CROP_ASPECT_CHIPS = listOf(
+    CropAspectChip(CropAspectPreset.FREE),
+    CropAspectChip(CropAspectPreset.SQUARE),
+    CropAspectChip(CropAspectPreset.LANDSCAPE_16_9, CropAspectPreset.PORTRAIT_9_16),
+    CropAspectChip(CropAspectPreset.RATIO_4_3, CropAspectPreset.RATIO_3_4)
+)
+
 private enum class CropDragMode {
     NONE, MOVE, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, LEFT, RIGHT, TOP, BOTTOM
 }
@@ -1289,16 +1313,23 @@ private fun CropControlPanel(
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        CropAspectPreset.entries.forEach { preset ->
+        CROP_ASPECT_CHIPS.forEach { chip ->
+            val selected = chip.isSelected(selectedPreset)
+            val displayed = chip.displayedPreset(selectedPreset)
             FilterChip(
-                selected = selectedPreset == preset,
-                onClick = { onPresetSelect(preset) },
+                selected = selected,
+                onClick = { onPresetSelect(chip.nextPresetOnClick(selectedPreset)) },
                 label = {
+                    val baseLabel = if (displayed == CropAspectPreset.FREE) {
+                        stringResource(R.string.video_crop_aspect_free)
+                    } else {
+                        displayed.label
+                    }
                     Text(
-                        if (preset == CropAspectPreset.FREE) {
-                            stringResource(R.string.video_crop_aspect_free)
+                        if (selected && chip.secondary != null) {
+                            "$baseLabel ⇄"
                         } else {
-                            preset.label
+                            baseLabel
                         }
                     )
                 }
