@@ -27,6 +27,7 @@ import me.zhanghai.android.files.provider.common.exists
 import me.zhanghai.android.files.provider.common.moveTo
 import me.zhanghai.android.files.provider.common.newOutputStream
 import me.zhanghai.android.files.provider.linux.isLinuxPath
+import me.zhanghai.android.files.provider.linux.media.MediaScanner
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.util.showToast
 import me.zhanghai.android.files.videoedit.VideoEditDiagnosticSession
@@ -182,6 +183,8 @@ class VideoEditFileJob(
                     backupSource = backupSpec
                 )
             }
+            ActiveVideoEditRegistry.unregister(id)
+            ActiveVideoEditRegistry.notifyDirectoryCompleted(targetParent)
             val sizeText = finalSizeBytes.asFileSize().formatHumanReadable(service)
             val summary = getString(R.string.video_edit_summary_success, finalOutputName, sizeText)
             if (diagnostics.hasFallback) {
@@ -255,6 +258,17 @@ class VideoEditFileJob(
         backupSource: BackupSourceSpec?
     ): Pair<String, Long> {
         val finalSize = tempOutputFile.length()
+        if (parent.isLinuxPath && tempTarget.isLinuxPath &&
+            (backupSource == null || backupSource.sourcePath.isLinuxPath)
+        ) {
+            val targetName = finalizeLocalLinuxRenameSwap(
+                tempTarget = tempTarget,
+                parent = parent,
+                tempNameHint = tempNameHint,
+                backupSource = backupSource
+            )
+            return targetName to finalSize
+        }
         var movedBackupPath: Path? = null
         try {
             val targetName = if (backupSource != null) {
@@ -282,6 +296,81 @@ class VideoEditFileJob(
                 runCatching { movedBackupPath.moveTo(backupSource.sourcePath) }
             }
             throw e
+        }
+    }
+
+    /**
+     * Performs the backup + replacement renames on local storage before issuing a single ordered
+     * [MediaScanner.scanAll] call, avoiding concurrent intermediate MediaStore scans for the
+     * transiently removed target name and hidden temp file.
+     */
+    @Throws(IOException::class)
+    private fun finalizeLocalLinuxRenameSwap(
+        tempTarget: Path,
+        parent: Path,
+        tempNameHint: String,
+        backupSource: BackupSourceSpec?
+    ): String {
+        val tempFile = tempTarget.toFile()
+        var movedBackupPath: Path? = null
+        var movedBackupFile: File? = null
+        try {
+            val targetName = if (backupSource != null) {
+                val backupName = VideoEditGeometry.resolveBackupFileName(
+                    sourceFileName = backupSource.sourceFileName,
+                    suffix = backupSource.suffix,
+                    timestamp = backupSource.timestamp,
+                    exists = { candidate -> parent.resolve(candidate).exists() }
+                )
+                val backupPath = parent.resolve(backupName)
+                val sourceFile = backupSource.sourcePath.toFile()
+                val backupFile = backupPath.toFile()
+                if (!sourceFile.renameTo(backupFile)) {
+                    backupSource.sourcePath.moveTo(backupPath)
+                }
+                movedBackupPath = backupPath
+                movedBackupFile = backupFile
+                VideoEditGeometry.resolveExportedOriginalFileName(
+                    sourceFileName = backupSource.sourceFileName,
+                    exists = { candidate -> parent.resolve(candidate).exists() }
+                )
+            } else {
+                tempNameHint
+            }
+            val targetPath = parent.resolve(targetName)
+            val targetFile = targetPath.toFile()
+            if (targetFile.exists() && targetFile != tempFile) {
+                targetFile.delete()
+            }
+            if (!tempFile.renameTo(targetFile)) {
+                tempTarget.moveTo(targetPath, StandardCopyOption.REPLACE_EXISTING)
+            }
+            ensureDistinctTargetTimestamp(targetFile, movedBackupFile)
+            val toScan = buildList {
+                movedBackupFile?.let { add(it) }
+                add(targetFile)
+            }
+            runCatching { MediaScanner.scanAll(toScan) }
+            return targetName
+        } catch (e: IOException) {
+            if (movedBackupPath != null && backupSource != null) {
+                val sourceFile = backupSource.sourcePath.toFile()
+                val backupFile = movedBackupFile
+                if (backupFile == null || !backupFile.renameTo(sourceFile)) {
+                    runCatching { movedBackupPath.moveTo(backupSource.sourcePath) }
+                }
+            }
+            throw e
+        }
+    }
+
+    private fun ensureDistinctTargetTimestamp(targetFile: File, backupFile: File?) {
+        val backupMtime = backupFile?.lastModified() ?: return
+        if (backupMtime <= 0L) return
+        val targetMtime = targetFile.lastModified()
+        if (targetMtime == backupMtime) {
+            val nudged = maxOf(System.currentTimeMillis(), backupMtime + 1_000L)
+            runCatching { targetFile.setLastModified(nudged) }
         }
     }
 
@@ -326,6 +415,18 @@ class VideoEditFileJob(
                 localOutput.inputStream().use { input ->
                     input.copyTo(out, COPY_BUFFER_SIZE)
                 }
+            }
+
+            if (parent.isLinuxPath && tempTarget.isLinuxPath &&
+                (backupSource == null || backupSource.sourcePath.isLinuxPath)
+            ) {
+                val targetName = finalizeLocalLinuxRenameSwap(
+                    tempTarget = tempTarget,
+                    parent = parent,
+                    tempNameHint = tempNameHint,
+                    backupSource = backupSource
+                )
+                return targetName to localOutput.length()
             }
 
             var movedBackupPath: Path? = null

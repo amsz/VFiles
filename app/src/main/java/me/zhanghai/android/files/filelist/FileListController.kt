@@ -64,9 +64,11 @@ import me.zhanghai.android.files.file.documentUri
 import me.zhanghai.android.files.file.externalStorageDocumentUriOrNull
 import me.zhanghai.android.files.file.externalStorageTreeUriOrNull
 import me.zhanghai.android.files.file.fileProviderUri
+import me.zhanghai.android.files.file.fileProviderUriForView
 import me.zhanghai.android.files.file.isApk
 import me.zhanghai.android.files.file.isAudio
 import me.zhanghai.android.files.file.isImage
+import me.zhanghai.android.files.file.isVideo
 import me.zhanghai.android.files.file.treeDocumentUri
 import me.zhanghai.android.files.filejob.ActiveVideoEditRegistry
 import me.zhanghai.android.files.filejob.FileJobService
@@ -401,7 +403,15 @@ class FileListController(
             FileJobService.open(path, mimeType, withChooser, activity)
             return
         }
-        val intent = path.fileProviderUri.createViewIntent(mimeType)
+        val viewUri = if (mimeType.isVideo) {
+            path.fileProviderUriForView(
+                fallbackLastModifiedMillis = file.attributes.lastModifiedTime().toMillis(),
+                fallbackSizeBytes = file.attributes.size()
+            )
+        } else {
+            path.fileProviderUri
+        }
+        val intent = viewUri.createViewIntent(mimeType)
             .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             .apply {
                 extraPath = path

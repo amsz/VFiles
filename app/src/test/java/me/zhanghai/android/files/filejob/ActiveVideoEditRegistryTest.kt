@@ -5,7 +5,11 @@
 
 package me.zhanghai.android.files.filejob
 
+import java8.nio.file.Path
 import java8.nio.file.Paths
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import me.zhanghai.android.files.test.AppProviderRule
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -47,6 +51,18 @@ class ActiveVideoEditRegistryTest {
         assertEquals(ActiveVideoEditKind.MERGE, state?.kind)
         assertEquals(42, state?.progress)
         assertEquals(false, state?.indeterminate)
+
+        val completed = mutableListOf<Path>()
+        val parentDir = Paths.get("/tmp")
+        val collected = runBlocking {
+            val job = launch(Dispatchers.Unconfined) {
+                ActiveVideoEditRegistry.completedDirectories.collect { completed.add(it) }
+            }
+            ActiveVideoEditRegistry.notifyDirectoryCompleted(parentDir)
+            job.cancel()
+            completed.toList()
+        }
+        assertEquals(listOf(parentDir), collected)
 
         ActiveVideoEditRegistry.unregister(101)
         assertFalse(ActiveVideoEditRegistry.isEditing(clip1))

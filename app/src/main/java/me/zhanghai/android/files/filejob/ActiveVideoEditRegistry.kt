@@ -6,8 +6,11 @@
 package me.zhanghai.android.files.filejob
 
 import java8.nio.file.Path
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 enum class ActiveVideoEditKind {
@@ -38,6 +41,13 @@ object ActiveVideoEditRegistry {
 
     private val _activeEdits = MutableStateFlow<Map<Path, ActiveVideoEditState>>(emptyMap())
     val activeEdits: StateFlow<Map<Path, ActiveVideoEditState>> = _activeEdits.asStateFlow()
+
+    private val _completedDirectories = MutableSharedFlow<Path>(extraBufferCapacity = 8)
+    val completedDirectories: SharedFlow<Path> = _completedDirectories.asSharedFlow()
+
+    fun notifyDirectoryCompleted(directory: Path) {
+        _completedDirectories.tryEmit(directory)
+    }
 
     fun register(jobId: Int, paths: Collection<Path>, kind: ActiveVideoEditKind) {
         if (paths.isEmpty()) return

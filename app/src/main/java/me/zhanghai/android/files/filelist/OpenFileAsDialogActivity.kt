@@ -27,6 +27,8 @@ import me.zhanghai.android.files.app.AppActivity
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.asMimeType
 import me.zhanghai.android.files.file.fileProviderUri
+import me.zhanghai.android.files.file.fileProviderUriForView
+import me.zhanghai.android.files.file.isVideo
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.ParcelableParceler
 import me.zhanghai.android.files.util.args
@@ -66,7 +68,8 @@ class OpenFileAsDialogActivity : AppActivity() {
 
     private fun openAs(mimeType: MimeType) {
         val path = args.path
-        val intent = path.fileProviderUri.createViewIntent(mimeType)
+        val viewUri = if (mimeType.isVideo) path.fileProviderUriForView() else path.fileProviderUri
+        val intent = viewUri.createViewIntent(mimeType)
             .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             .apply { extraPath = path }
             .withChooser()

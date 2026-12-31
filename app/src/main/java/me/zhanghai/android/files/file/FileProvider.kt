@@ -353,6 +353,8 @@ class FileProvider : ContentProvider() {
         private val CHOOSER_ACTIVITY_DEFAULT_PROJECTION = arrayOf(
             OpenableColumns.DISPLAY_NAME
         )
+
+        internal const val VIEW_VERSION_QUERY_PARAM = "v"
     }
 }
 
@@ -373,6 +375,44 @@ val Path.fileProviderUri: Uri
             .path(uriPath)
             .build()
     }
+
+/**
+ * Returns [fileProviderUri] tagged with `v=<lastModified>_<size>` when served by our own
+ * [FileProvider]. [Uri.fileProviderPath] only inspects [Uri.getPath], so players still resolve the
+ * exact display name and file content while avoiding stale URI/handle reuse after in-place video
+ * replacement.
+ */
+fun Path.fileProviderUriForView(
+    fallbackLastModifiedMillis: Long = 0L,
+    fallbackSizeBytes: Long = 0L
+): Uri {
+    val baseUri = fileProviderUri
+    if (baseUri.authority != BuildConfig.FILE_PROVIDIER_AUTHORITY) {
+        return baseUri
+    }
+    var lastModifiedMillis = fallbackLastModifiedMillis
+    var sizeBytes = fallbackSizeBytes
+    if (isLinuxPath) {
+        runCatching {
+            val file = toFile()
+            val mtime = file.lastModified()
+            val length = file.length()
+            if (mtime > 0L || length > 0L) {
+                lastModifiedMillis = mtime
+                sizeBytes = length
+            }
+        }
+    }
+    if (lastModifiedMillis <= 0L && sizeBytes <= 0L) {
+        return baseUri
+    }
+    return baseUri.buildUpon()
+        .appendQueryParameter(
+            FileProvider.VIEW_VERSION_QUERY_PARAM,
+            "${lastModifiedMillis}_${sizeBytes}"
+        )
+        .build()
+}
 
 internal val Uri.fileProviderPath: Path
     get() {

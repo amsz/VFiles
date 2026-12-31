@@ -27,6 +27,17 @@ import java.io.IOException
  * @see com.android.providers.media.scan.ModernMediaScanner.java
  */
 object MediaScanner {
+    fun scanAll(files: Collection<File>) {
+        if (isRunningAsRoot || files.isEmpty()) {
+            return
+        }
+        val paths = files.map { it.path }.distinct().toTypedArray()
+        if (paths.isEmpty()) {
+            return
+        }
+        MediaScannerConnection.scanFile(application, paths, null, null)
+    }
+
     fun scan(file: File, isDeleted: Boolean = false) {
         if (isRunningAsRoot) {
             return

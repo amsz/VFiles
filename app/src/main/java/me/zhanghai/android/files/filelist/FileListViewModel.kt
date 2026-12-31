@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.loadFileItem
+import me.zhanghai.android.files.filejob.ActiveVideoEditRegistry
 import me.zhanghai.android.files.filelist.FileSortOptions.By
 import me.zhanghai.android.files.filelist.FileSortOptions.Order
 import me.zhanghai.android.files.navigation.NavigationRoot
@@ -102,6 +103,13 @@ class FileListViewModel : ViewModel() {
             ImageViewerActivity.viewedPathFlow.collect { path ->
                 if (displayedFiles.any { it.path == path }) {
                     _highlightedPathFlow.value = path
+                }
+            }
+        }
+        viewModelScope.launch {
+            ActiveVideoEditRegistry.completedDirectories.collect { directory ->
+                if (hasTrail && currentPath == directory) {
+                    reload()
                 }
             }
         }
