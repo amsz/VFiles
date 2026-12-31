@@ -186,4 +186,14 @@ class VideoEditSpecTest {
         assertEquals(100L, unknownDuration.endMs)
         assertFalse(unknownDuration.clipToEndOfSource)
     }
+
+    @Test
+    fun resolveSafePreviewSeekMsClampsTailWithoutAffectingMidVideo() {
+        assertEquals(5_000L, resolveSafePreviewSeekMs(5_000L, 10_000L, 10_000L))
+        assertEquals(9_900L, resolveSafePreviewSeekMs(10_000L, 10_000L, 10_000L))
+        // When metadata duration slightly exceeds player duration, clamp against the shorter one.
+        assertEquals(9_900L, resolveSafePreviewSeekMs(10_080L, 10_080L, 10_000L))
+        assertEquals(75L, resolveSafePreviewSeekMs(150L, 150L, 150L))
+        assertEquals(0L, resolveSafePreviewSeekMs(-50L, 10_000L, 10_000L))
+    }
 }

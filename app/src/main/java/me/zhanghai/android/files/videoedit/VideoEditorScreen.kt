@@ -162,6 +162,31 @@ private enum class CropDragMode {
 }
 
 private const val FILMSTRIP_SLOT_COUNT = 8
+private const val PREVIEW_END_SAFETY_MARGIN_MS = 100L
+
+/**
+ * Clamps preview seek targets slightly before the end of the stream so seeking to `durationMs`
+ * while scrubbing always lands on a real tail video frame instead of hitting EOS. Export range
+ * values (`trimEndMs`) are untouched.
+ */
+internal fun resolveSafePreviewSeekMs(
+    targetMs: Long,
+    metadataDurationMs: Long,
+    playerDurationMs: Long
+): Long {
+    val effectiveDuration = when {
+        playerDurationMs > 0L && metadataDurationMs > 0L -> minOf(playerDurationMs, metadataDurationMs)
+        playerDurationMs > 0L -> playerDurationMs
+        metadataDurationMs > 0L -> metadataDurationMs
+        else -> return targetMs.coerceAtLeast(0L)
+    }
+    val maxPreviewMs = if (effectiveDuration > PREVIEW_END_SAFETY_MARGIN_MS * 2L) {
+        effectiveDuration - PREVIEW_END_SAFETY_MARGIN_MS
+    } else {
+        (effectiveDuration / 2L).coerceAtLeast(0L)
+    }
+    return targetMs.coerceIn(0L, maxPreviewMs)
+}
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -240,7 +265,9 @@ fun VideoEditorScreen(
         }.build().apply {
             if (!ffmpegPreviewMode) {
                 setMediaItem(MediaItem.fromUri(uri))
-                repeatMode = Player.REPEAT_MODE_ONE
+                // Keep REPEAT_MODE_OFF so seeking near or to durationMs while paused never wraps
+                // around to frame 0; active playback looping is handled explicitly below.
+                repeatMode = Player.REPEAT_MODE_OFF
                 prepare()
             }
             playWhenReady = false
@@ -257,6 +284,8 @@ fun VideoEditorScreen(
 
     var isPlaying by remember { mutableStateOf(false) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
+    val latestSelectedTab by rememberUpdatedState(selectedTab)
+    val latestTrimStartMs by rememberUpdatedState(trimStartMs)
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -300,6 +329,15 @@ fun VideoEditorScreen(
                     if (!isScrubbingPreview) {
                         currentPositionMs = player.currentPosition.coerceAtLeast(0L)
                     }
+                } else if (playbackState == Player.STATE_ENDED && player.playWhenReady) {
+                    // Only loop back to start during active playback, never during paused scrubbing.
+                    val loopTarget = if (latestSelectedTab == VideoEditTab.TRIM) {
+                        latestTrimStartMs
+                    } else {
+                        0L
+                    }
+                    player.seekTo(loopTarget)
+                    player.play()
                 }
             }
         }
@@ -548,10 +586,14 @@ fun VideoEditorScreen(
                     if (player.isPlaying) {
                         player.pause()
                     } else {
-                        if (selectedTab == VideoEditTab.TRIM &&
-                            (player.currentPosition < trimStartMs || player.currentPosition >= trimEndMs - 100L)
+                        if (selectedTab == VideoEditTab.TRIM) {
+                            if (player.currentPosition < trimStartMs || player.currentPosition >= trimEndMs - 100L) {
+                                player.seekTo(trimStartMs)
+                            }
+                        } else if (player.playbackState == Player.STATE_ENDED ||
+                            (durationMs > 200L && player.currentPosition >= durationMs - 120L)
                         ) {
-                            player.seekTo(trimStartMs)
+                            player.seekTo(0L)
                         }
                         player.play()
                     }
@@ -597,18 +639,24 @@ fun VideoEditorScreen(
                                 if (now - lastPreviewSeekRealtimeMs >= 60L) {
                                     lastPreviewSeekRealtimeMs = now
                                     player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
-                                    player.seekTo(targetMs)
+                                    val safeSeekMs = resolveSafePreviewSeekMs(targetMs, durationMs, player.duration)
+                                    player.seekTo(safeSeekMs)
                                 }
                             },
                             onSeekFinished = {
                                 isScrubbingPreview = false
                                 currentPositionMs = previewScrubPositionMs
+                                val safeSeekMs = resolveSafePreviewSeekMs(
+                                    previewScrubPositionMs,
+                                    durationMs,
+                                    player.duration
+                                )
                                 if (ffmpegPreviewMode) {
-                                    ffmpegPreviewRequestMs = previewScrubPositionMs
+                                    ffmpegPreviewRequestMs = safeSeekMs
                                 } else {
                                     player.pause()
                                     player.setSeekParameters(SeekParameters.EXACT)
-                                    player.seekTo(previewScrubPositionMs)
+                                    player.seekTo(safeSeekMs)
                                 }
                             }
                         )
@@ -637,20 +685,22 @@ fun VideoEditorScreen(
                                     lastScrubSeekRealtimeMs = now
                                     player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
                                     val seekTarget = if (movedEnd) newEnd else newStart
+                                    val safeSeekMs = resolveSafePreviewSeekMs(seekTarget, durationMs, player.duration)
                                     currentPositionMs = seekTarget
-                                    player.seekTo(seekTarget)
+                                    player.seekTo(safeSeekMs)
                                 }
                             },
                             onRangeChangeFinished = {
                                 isScrubbingTrim = false
                                 val seekTarget = if (lastMovedTrimEnd) trimEndMs else trimStartMs
+                                val safeSeekMs = resolveSafePreviewSeekMs(seekTarget, durationMs, player.duration)
                                 currentPositionMs = seekTarget
                                 if (ffmpegPreviewMode) {
-                                    ffmpegPreviewRequestMs = seekTarget
+                                    ffmpegPreviewRequestMs = safeSeekMs
                                 } else {
                                     player.pause()
                                     player.setSeekParameters(SeekParameters.EXACT)
-                                    player.seekTo(seekTarget)
+                                    player.seekTo(safeSeekMs)
                                 }
                             },
                             onNudgeRange = { newStart, newEnd, movedEnd ->
@@ -659,13 +709,14 @@ fun VideoEditorScreen(
                                 trimStartMs = newStart
                                 trimEndMs = newEnd
                                 val seekTarget = if (movedEnd) newEnd else newStart
+                                val safeSeekMs = resolveSafePreviewSeekMs(seekTarget, durationMs, player.duration)
                                 currentPositionMs = seekTarget
                                 if (ffmpegPreviewMode) {
-                                    ffmpegPreviewRequestMs = seekTarget
+                                    ffmpegPreviewRequestMs = safeSeekMs
                                 } else {
                                     player.pause()
                                     player.setSeekParameters(SeekParameters.EXACT)
-                                    player.seekTo(seekTarget)
+                                    player.seekTo(safeSeekMs)
                                 }
                             },
                             onQuickModeChange = { quickTrim = it },
